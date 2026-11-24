@@ -932,6 +932,7 @@ body.on-login .screen-container {
   color: #0A2540;
 }
 
+#origenBtn b.is-placeholder,
 #destinoBtn b.is-placeholder {
   font-weight: 500;
   color: #94A3B8;
@@ -2960,6 +2961,91 @@ body.admin-mode .bottom-nav {
   flex-shrink: 0;
   color: #0B46C4;
   margin-top: 1px;
+}
+
+.admin-comm-count {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #475569;
+  background: #EEF2FF;
+  border: 1px solid #E2E8F0;
+  border-radius: 999px;
+  padding: 3px 9px;
+  white-space: nowrap;
+}
+
+.admin-comm-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+.admin-comm-chips {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-comm-chips .admin-chip {
+  padding: 5px 11px;
+  font-size: 12px;
+  border-radius: 12px;
+  background: #FFFFFF;
+  color: #475569;
+  border: 1px solid #E2E8F0;
+}
+
+.admin-comm-chips .admin-chip:hover {
+  background: #EEF2FF;
+  color: #0B46C4;
+  border-color: #C7D2FE;
+}
+
+.admin-comm-chips .admin-chip.active {
+  background: #0B46C4;
+  color: #FFFFFF;
+  border-color: #0B46C4;
+}
+
+.admin-comm-sort-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admin-comm-sort-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.admin-comm-select {
+  flex: 1;
+  min-width: 0;
+  max-width: 220px;
+  height: 34px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  border: 1px solid #E2E8F0;
+  background: #FFFFFF;
+  color: #0A2540;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.admin-comm-select:focus {
+  outline: none;
+  border-color: #0B46C4;
+  box-shadow: 0 0 0 3px #EEF2FF;
 }
 
 /* Modal Perfil del Administrador y Aspectos Legales */

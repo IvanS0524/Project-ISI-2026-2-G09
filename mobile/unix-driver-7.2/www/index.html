@@ -426,7 +426,7 @@
             </span>
             <div class="origin-body">
               <small>Origen</small>
-              <b id="origenLabel">Universidad de Cartagena</b>
+              <b id="origenLabel" class="is-placeholder">Selecciona tu punto de origen</b>
               <em id="origenSub" class="hidden">Busca un lugar, tu ubicación o una dirección</em>
             </div>
           </button>
@@ -496,7 +496,7 @@
 
           <!-- Resumen y tarifa estimada (integrado con el motor de precios) -->
           <div class="resumen-viaje sr-summary" id="resumenViaje">
-            <div><small>ORIGEN</small><b id="resOrigen">Universidad de Cartagena</b></div>
+            <div><small>ORIGEN</small><b id="resOrigen">—</b></div>
             <div><small>DESTINO</small><b id="resDestino">—</b></div>
           </div>
 
@@ -1353,12 +1353,29 @@
           <div class="admin-card">
             <div class="admin-card-head">
               <h2>Comisiones generadas por viaje</h2>
+              <span id="adminComisionesCount" class="admin-comm-count">Mostrando 0 de 0 comisiones</span>
             </div>
             <div class="admin-privacy-note">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
               </svg>
               <span>Minimización de datos (Ley 1581 de 2012 - Habeas Data): liquidación contable anonimizada sin exposición de rutas individuales (origen o destino).</span>
+            </div>
+            <div class="admin-comm-controls" aria-label="Filtros y orden de comisiones">
+              <div class="admin-chips-row admin-comm-chips" id="adminComisionesPlatChips">
+                <button type="button" class="admin-chip active" data-plat="todas" onclick="ADMIN.setFiltroComisionesPlat('todas')">Todas</button>
+                <button type="button" class="admin-chip" data-plat="uber" onclick="ADMIN.setFiltroComisionesPlat('uber')">Uber</button>
+                <button type="button" class="admin-chip" data-plat="didi" onclick="ADMIN.setFiltroComisionesPlat('didi')">DiDi</button>
+                <button type="button" class="admin-chip" data-plat="indrive" onclick="ADMIN.setFiltroComisionesPlat('indrive')">inDrive</button>
+              </div>
+              <div class="admin-comm-sort-row">
+                <label for="adminComisionesOrden" class="admin-comm-sort-label">Ordenar por</label>
+                <select id="adminComisionesOrden" class="admin-comm-select" onchange="ADMIN.setOrdenComisiones(this.value)">
+                  <option value="recientes">Más recientes</option>
+                  <option value="precio_desc">Precio: mayor a menor</option>
+                  <option value="precio_asc">Precio: menor a mayor</option>
+                </select>
+              </div>
             </div>
             <div id="adminComisionesViajesList" class="admin-hist-list"></div>
           </div>

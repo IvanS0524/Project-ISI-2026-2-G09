@@ -110,11 +110,6 @@ window.UNIX_CONFIG = {
     autenticacion: 'aws_rds'
   },
 
-  /* ---------- Origen por defecto (solo sugerencia, no obligatorio) ---------- */
-  origenSugerido: {
-    nombre: 'Universidad de Cartagena · Piedra de Bolívar',
-    direccion: 'Sede Piedra de Bolívar, Cartagena',
-    lat: 10.401904,
-    lon: -75.508695
-  }
+  /* ---------- Origen por defecto (desactivado: usa ubicación GPS compartida o selección manual) ---------- */
+  origenSugerido: null
 };

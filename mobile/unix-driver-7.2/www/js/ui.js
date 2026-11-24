@@ -572,12 +572,16 @@ const UI = (() => {
     const sub = document.getElementById('destinoSub');
     if (sub) sub.textContent = DEST.lista.length + ' lugares · barrios, hoteles, clínicas, centros comerciales…';
     const ol = document.getElementById('origenLabel');
-    const origenNombre = (typeof trip !== 'undefined' && trip && trip.origen && trip.origen.nombre) ? trip.origen.nombre : 'Universidad de Cartagena';
-    if (ol) ol.textContent = origenNombre;
+    const tieneOrigen = !!(typeof trip !== 'undefined' && trip && trip.origen && trip.origen.nombre);
+    const origenNombre = tieneOrigen ? trip.origen.nombre : 'Selecciona tu punto de origen';
+    if (ol) {
+      ol.textContent = origenNombre;
+      ol.classList.toggle('is-placeholder', !tieneOrigen);
+    }
     const os = document.getElementById('origenSub');
     if (os) os.textContent = 'Busca un lugar, tu ubicación o una dirección';
     set('precioEstimado', '—');
-    set('resOrigen', origenNombre); set('resDestino', '—');
+    set('resOrigen', tieneOrigen ? trip.origen.nombre : '—'); set('resDestino', '—');
     const chipReset = document.getElementById('zoneChip');
     if (chipReset) { chipReset.className = 'zone-chip hidden'; chipReset.textContent = ''; }
     const rb0 = document.getElementById('rutaBarInicio');
