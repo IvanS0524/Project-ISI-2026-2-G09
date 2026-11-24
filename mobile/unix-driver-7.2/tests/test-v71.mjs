@@ -15,6 +15,7 @@ w.L = { map: L, tileLayer: () => { const o = { addTo(){return o}, on(){return o}
   polyline: () => ({ addTo(){ return this; } }), latLngBounds: () => ({}), divIcon: () => ({}), icon: () => ({}) };
 // OSRM y Backend FastAPI simulados en memoria para pruebas deterministas
 const dbUsuarios = new Map();
+const dbCodigosRec = new Map();
 let seqUsuario = 1;
 let ultimoPayloadBusqueda = null;
 w.fetch = async (url, opts = {}) => {
@@ -49,9 +50,9 @@ w.fetch = async (url, opts = {}) => {
     if (dbUsuarios.has(correo)) {
       return { ok: false, status: 400, json: async () => ({ detail: 'Ya existe una cuenta con ese correo.' }) };
     }
-    const nuevo = { id_usuario: seqUsuario++, nombre: body.nombre, correo, contrasena: body.contrasena };
+    const nuevo = { id_usuario: seqUsuario++, nombre: body.nombre, correo, contrasena: body.contrasena, id_rol: 1, estado: 'ACTIVO' };
     dbUsuarios.set(correo, nuevo);
-    return { ok: true, status: 201, json: async () => ({ id_usuario: nuevo.id_usuario, nombre: nuevo.nombre, correo: nuevo.correo }) };
+    return { ok: true, status: 201, json: async () => ({ id_usuario: nuevo.id_usuario, nombre: nuevo.nombre, correo: nuevo.correo, id_rol: 1, estado: 'ACTIVO' }) };
   }
   if (u.endsWith('/usuarios/login')) {
     const body = JSON.parse(opts.body || '{}');
@@ -60,13 +61,45 @@ w.fetch = async (url, opts = {}) => {
     if (!usr) {
       return { ok: false, status: 404, json: async () => ({ detail: 'No hay ninguna cuenta con ese correo.' }) };
     }
-    // Soportar cambio de contraseña local en test de recuperación
-    const localUsers = JSON.parse(w.localStorage.getItem('unixdriver.users.v2') || '[]');
-    const localU = localUsers.find(x => x.email === correo);
-    if (body.contrasena !== usr.contrasena && !(localU && body.contrasena === 'nueva123')) {
+    if (body.contrasena !== usr.contrasena) {
       return { ok: false, status: 401, json: async () => ({ detail: 'Contraseña incorrecta.' }) };
     }
-    return { ok: true, status: 200, json: async () => ({ id_usuario: usr.id_usuario, nombre: usr.nombre, correo: usr.correo }) };
+    return { ok: true, status: 200, json: async () => ({ id_usuario: usr.id_usuario, nombre: usr.nombre, correo: usr.correo, id_rol: usr.id_rol || 1, estado: usr.estado || 'ACTIVO' }) };
+  }
+  if (u.endsWith('/usuarios/recuperar/solicitar')) {
+    const body = JSON.parse(opts.body || '{}');
+    const correo = String(body.correo || '').toLowerCase();
+    if (!dbUsuarios.has(correo)) {
+      return { ok: false, status: 404, json: async () => ({ detail: 'No existe ninguna cuenta registrada con ese correo electrónico.' }) };
+    }
+    dbCodigosRec.set(correo, '482913');
+    return { ok: true, status: 200, json: async () => ({ ok: true, mensaje: 'Te enviamos un código de 6 dígitos a tu correo electrónico.' }) };
+  }
+  if (u.endsWith('/usuarios/recuperar/confirmar')) {
+    const body = JSON.parse(opts.body || '{}');
+    const correo = String(body.correo || '').toLowerCase();
+    const esperado = dbCodigosRec.get(correo);
+    if (!esperado || String(body.codigo) !== esperado) {
+      return { ok: false, status: 400, json: async () => ({ detail: 'El código de verificación es incorrecto.' }) };
+    }
+    const usr = dbUsuarios.get(correo);
+    if (!usr) return { ok: false, status: 404, json: async () => ({ detail: 'Usuario no encontrado.' }) };
+    usr.contrasena = body.nueva_contrasena;
+    dbCodigosRec.delete(correo);
+    return { ok: true, status: 200, json: async () => ({ ok: true, mensaje: 'Contraseña actualizada correctamente. Ya puedes iniciar sesión.' }) };
+  }
+  if (u.endsWith('/usuarios/auth/google')) {
+    const body = JSON.parse(opts.body || '{}');
+    if (!body.id_token || String(body.id_token).length < 20) {
+      return { ok: false, status: 401, json: async () => ({ detail: 'Token de Google inválido.' }) };
+    }
+    const correo = 'google.pasajero@gmail.com';
+    let usr = dbUsuarios.get(correo);
+    if (!usr) {
+      usr = { id_usuario: seqUsuario++, nombre: 'Camila Google', correo, contrasena: 'oauth-hash', id_rol: 1, estado: 'ACTIVO' };
+      dbUsuarios.set(correo, usr);
+    }
+    return { ok: true, status: 200, json: async () => ({ id_usuario: usr.id_usuario, nombre: usr.nombre, correo: usr.correo, id_rol: usr.id_rol, estado: usr.estado }) };
   }
   if (u.endsWith('/busquedas/')) {
     try { ultimoPayloadBusqueda = JSON.parse(opts.body || '{}'); } catch (_) { ultimoPayloadBusqueda = null; }
@@ -163,17 +196,45 @@ t('sesión guardada', !!w.localStorage.getItem('unixdriver.sesion.v2'));
 t('barra inferior visible al ingresar', d.body.classList.contains('auth-ok'));
 w.eval("AUTH_UI.tab('recuperar')");
 $('recEmail').value = 'nadie@correo.com'; click($('recBtn')); await new Promise(r => setTimeout(r, 120));
-t('recuperar correo inexistente → error', /no está registrado|No hay ninguna/i.test($('recNotice').textContent), $('recNotice').textContent.trim().slice(0,60));
+t('recuperar correo inexistente → muestra detail exacto del backend en alerta error',
+  $('recNotice').textContent.trim() === 'No existe ninguna cuenta registrada con ese correo electrónico.' && $('recNotice').classList.contains('error'),
+  $('recNotice').textContent.trim().slice(0,70));
+t('botón Apple eliminado del login', !$('btnApple'));
 $('recEmail').value = 'ana@correo.com'; click($('recBtn')); await new Promise(r => setTimeout(r, 120));
-const cod = (($('recNotice').textContent.match(/\d{6}/) || [])[0]) || '';
-t('solicitud de recuperación procesada (código local)', cod.length === 6 && !$('recPaso2').classList.contains('hidden'), 'cod=' + cod);
-$('recCode').value = cod; $('recPass').value = 'nueva123'; $('recPass2').value = 'nueva123';
-click([...d.querySelectorAll('#recPaso2 button')].find(b => /Cambiar\s+contraseña/.test(b.textContent)));
+const avisoRec = $('recNotice').textContent.trim();
+t('solicitud de recuperación envía vía backend sin exponer código local', /bandeja de entrada/i.test(avisoRec) && !/\d{6}/.test(avisoRec) && !$('recPaso2').classList.contains('hidden'), avisoRec.slice(0,70));
+$('recCode').value = '000000'; $('recPass').value = 'nueva123'; $('recPass2').value = 'nueva123';
+click($('recConfirmBtn')); await new Promise(r => setTimeout(r, 150));
+t('código de recuperación incorrecto → error del backend', /incorrecto/i.test($('recNotice').textContent), $('recNotice').textContent.trim().slice(0,60));
+$('recCode').value = dbCodigosRec.get('ana@correo.com') || ''; $('recPass').value = 'nueva123'; $('recPass2').value = 'nueva123';
+click($('recConfirmBtn'));
 await new Promise(r => setTimeout(r, 200));
-t('cambio de contraseña OK', /actualizada/i.test($('recNotice').textContent), $('recNotice').textContent.trim().slice(0,50));
+t('cambio de contraseña OK vía backend', /actualizada/i.test($('authNotice').textContent) && !$('tabLogin').classList.contains('hidden'), $('authNotice').textContent.trim().slice(0,60));
 $('aEmail').value = 'ana@correo.com'; $('aPass').value = 'nueva123'; click($('authBtn'));
 await new Promise(r => setTimeout(r, 200));
 t('ingreso con la nueva contraseña', $('screen1').classList.contains('active'));
+// Google OAuth 2.0 (sin clientId -> aviso claro; con GSI -> callback inicia sesión real RDS)
+w.eval('AUTH_UI.salir()'); await new Promise(r => setTimeout(r, 60));
+w.UNIX_GOOGLE_CLIENT_ID = '';
+click($('authGoogleBtn')); await new Promise(r => setTimeout(r, 40));
+t('Google sin Client ID muestra aviso claro sin romper login', /no está configurado|correo y contraseña/i.test($('googleNotice').textContent));
+let gsiCallback = null, gsiRendered = false;
+w.UNIX_GOOGLE_CLIENT_ID = 'client-test-123.apps.googleusercontent.com';
+w.google = {
+  accounts: {
+    id: {
+      initialize(cfg) { gsiCallback = cfg.callback; },
+      renderButton(el) { gsiRendered = true; const b = d.createElement('div'); b.textContent = 'GSI'; el.appendChild(b); },
+      prompt() {}
+    }
+  }
+};
+w.eval('AUTH_UI.inicializarGoogle()');
+t('Google Identity Services inicializa y renderiza botón oficial', typeof gsiCallback === 'function' && gsiRendered && !$('googleGsiContainer').classList.contains('hidden'));
+await gsiCallback({ credential: 'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.fake-google-id-token' });
+await new Promise(r => setTimeout(r, 150));
+const sesGoogle = JSON.parse(w.localStorage.getItem('unixdriver.sesion.v2') || '{}');
+t('Google OAuth guarda sesión real de RDS y redirige a Pasajero', $('screen1').classList.contains('active') && sesGoogle.correo === 'google.pasajero@gmail.com' && sesGoogle.id_rol === 1 && typeof sesGoogle.id_usuario === 'number');
 t('Backend AWS activo en AUTH', w.eval('AUTH.awsActivo') === true);
 
 console.log('\n===== 4. COMERCIOS COMO ORIGEN Y DESTINO =====');

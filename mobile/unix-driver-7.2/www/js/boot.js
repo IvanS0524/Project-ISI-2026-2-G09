@@ -124,37 +124,151 @@ const AUTH_UI = (() => {
     set('recNotice', '');
     if (!AUTH.emailValido(email)) { set('recNotice', 'Escribe un correo válido (ejemplo: nombre@correo.com).', 'error'); return; }
     const btn = document.getElementById('recBtn');
-    if (btn) { btn.disabled = true; btn.textContent = 'Procesando…'; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Enviando código…'; }
     let r;
     try { r = await AUTH.solicitarCodigo(email); }
     catch (e) { r = { ok: false, error: 'No se pudo procesar la solicitud. Revisa tu conexión.' }; }
-    if (btn) { btn.disabled = false; btn.textContent = 'Generar código de recuperación'; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Enviar código'; }
     if (!r.ok) { set('recNotice', r.error, 'error'); return; }
-    if (r.enviado) {
-      document.getElementById('recPaso2').classList.add('hidden');
-      set('recNotice', r.mensaje, 'success');
-      return;
-    }
-    document.getElementById('recPaso2').classList.remove('hidden');
-    set('recNotice', 'Código de recuperación: <b>' + r.codigo + '</b><br><small>Usa este código para crear tu nueva contraseña.</small>', 'success');
+    const paso2 = document.getElementById('recPaso2');
+    if (paso2) paso2.classList.remove('hidden');
+    set('recNotice', 'Revisa tu bandeja de entrada (o carpeta de spam) e ingresa el código de 6 dígitos.', 'success');
+    const codeInp = document.getElementById('recCode');
+    if (codeInp) setTimeout(() => { try { codeInp.focus(); } catch (_) {} }, 120);
   }
 
   async function cambiarConCodigo() {
-    const r = await AUTH.cambiarConCodigo(
-      document.getElementById('recEmail').value,
-      document.getElementById('recCode').value,
-      document.getElementById('recPass').value,
-      document.getElementById('recPass2').value
-    );
+    const email = (document.getElementById('recEmail').value || '').trim();
+    const codigo = (document.getElementById('recCode').value || '').trim();
+    const pass = document.getElementById('recPass').value;
+    const pass2 = document.getElementById('recPass2').value;
+    set('recNotice', '');
+    const btn = document.getElementById('recConfirmBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Actualizando…'; }
+    let r;
+    try { r = await AUTH.cambiarConCodigo(email, codigo, pass, pass2); }
+    catch (e) { r = { ok: false, error: 'No se pudo actualizar la contraseña. Revisa tu conexión.' }; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Cambiar contraseña'; }
     if (!r.ok) { set('recNotice', r.error, 'error'); return; }
-    set('recNotice', 'Contraseña actualizada. Ya puedes ingresar.', 'success');
-    document.getElementById('recPaso2').classList.add('hidden');
+    ['recCode', 'recPass', 'recPass2'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    const paso2 = document.getElementById('recPaso2');
+    if (paso2) paso2.classList.add('hidden');
+    const aEmail = document.getElementById('aEmail');
+    if (aEmail) aEmail.value = email.toLowerCase();
+    const aPass = document.getElementById('aPass');
+    if (aPass) aPass.value = '';
+    const msgExito = r.mensaje || 'Contraseña actualizada correctamente. Ya puedes iniciar sesión.';
+    set('recNotice', msgExito, 'success');
     tab('login');
+    set('authNotice', msgExito, 'success');
+  }
+
+  let googleInicializado = false;
+  let googleClientIdActivo = '';
+
+  function obtenerGoogleClientId() {
+    return (typeof window !== 'undefined' && typeof window.UNIX_GOOGLE_CLIENT_ID === 'string')
+      ? window.UNIX_GOOGLE_CLIENT_ID.trim()
+      : '';
+  }
+
+  async function manejarCredencialGoogle(response) {
+    if (!response || !response.credential) {
+      set('googleNotice', 'No se recibió la credencial de Google. Inténtalo nuevamente.', 'error');
+      return;
+    }
+    set('googleNotice', 'Verificando cuenta de Google…', 'info');
+    let r;
+    try { r = await AUTH.ingresarConGoogle(response.credential); }
+    catch (e) { r = { ok: false, error: 'No se pudo iniciar sesión con Google. Inténtalo de nuevo.' }; }
+    if (!r.ok) {
+      set('googleNotice', r.error, 'error');
+      return;
+    }
+    set('googleNotice', '');
+    entrar(r.usuario);
+  }
+
+  function inicializarGoogle() {
+    const clientId = obtenerGoogleClientId();
+    if (!clientId) return false;
+    const gsi = (typeof window !== 'undefined' && window.google && window.google.accounts && window.google.accounts.id)
+      ? window.google.accounts.id
+      : null;
+    if (!gsi) return false;
+
+    try {
+      if (!googleInicializado || googleClientIdActivo !== clientId) {
+        gsi.initialize({
+          client_id: clientId,
+          callback: manejarCredencialGoogle,
+          auto_select: false,
+          cancel_on_tap_outside: true
+        });
+        googleInicializado = true;
+        googleClientIdActivo = clientId;
+      }
+
+      const cont = document.getElementById('googleGsiContainer');
+      const fallbackBtn = document.getElementById('authGoogleBtn');
+      const wrap = document.getElementById('googleBtnWrap');
+      if (cont && typeof gsi.renderButton === 'function') {
+        const ancho = Math.min(340, Math.max(240, (wrap && wrap.clientWidth) ? wrap.clientWidth : 320));
+        cont.innerHTML = '';
+        gsi.renderButton(cont, {
+          type: 'standard',
+          theme: 'outline',
+          size: 'large',
+          shape: 'pill',
+          text: 'continue_with',
+          locale: 'es',
+          width: ancho
+        });
+        if (cont.childElementCount > 0) {
+          cont.classList.remove('hidden');
+          if (fallbackBtn) fallbackBtn.classList.add('hidden');
+        }
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   function google() {
-    const r = AUTH.google();
-    set('googleNotice', r.error, 'error');
+    set('googleNotice', '');
+    const clientId = obtenerGoogleClientId();
+    if (!clientId) {
+      set('googleNotice', 'El acceso con Google no está configurado en esta instalación. Inicia sesión con tu correo y contraseña.', 'error');
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      set('googleNotice', 'Sin conexión a internet. Conéctate para continuar con Google o usa tu correo y contraseña.', 'error');
+      return;
+    }
+    const gsi = (typeof window !== 'undefined' && window.google && window.google.accounts && window.google.accounts.id)
+      ? window.google.accounts.id
+      : null;
+    if (!gsi) {
+      set('googleNotice', 'No se pudo cargar el servicio de Google. Verifica tu conexión a internet o inicia sesión con tu correo y contraseña.', 'error');
+      return;
+    }
+    inicializarGoogle();
+    if (typeof gsi.prompt === 'function') {
+      try {
+        gsi.prompt(notification => {
+          if (notification && ((typeof notification.isNotDisplayed === 'function' && notification.isNotDisplayed()) ||
+            (typeof notification.isSkippedMoment === 'function' && notification.isSkippedMoment()))) {
+            set('googleNotice', 'Usa el botón oficial de Google o inicia sesión con tu correo y contraseña.', 'info');
+          }
+        });
+        return;
+      } catch (_) {}
+    }
+    set('googleNotice', 'No se pudo iniciar el selector de Google. Inicia sesión con tu correo y contraseña.', 'error');
   }
 
   function entrarInvitado() {
@@ -210,7 +324,7 @@ const AUTH_UI = (() => {
     UI.goToScreen(0, true);
   }
 
-  return { tab, ingresar, registrar, solicitarCodigo, cambiarConCodigo, google, entrarInvitado, salir, borrarCuenta, eliminarCuenta: borrarCuenta, entrar, togglePass };
+  return { tab, ingresar, registrar, solicitarCodigo, cambiarConCodigo, google, inicializarGoogle, manejarCredencialGoogle, entrarInvitado, salir, borrarCuenta, eliminarCuenta: borrarCuenta, entrar, togglePass };
 })();
 
 /* Las pestañas se atienden por delegación desde el documento: si algo falla
@@ -234,8 +348,19 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 2) Reloj
   try { UI.reloj(); setInterval(UI.reloj, 30000); } catch (_) {}
 
-  // 3) Pestañas de autenticación
+  // 3) Pestañas de autenticación y Google Identity Services
   try { AUTH_UI.tab('login'); } catch (_) {}
+  try {
+    if (!AUTH_UI.inicializarGoogle() && window.UNIX_GOOGLE_CLIENT_ID) {
+      let intentosGsi = 0;
+      const gsiTimer = setInterval(() => {
+        intentosGsi++;
+        if (AUTH_UI.inicializarGoogle() || intentosGsi >= 12) {
+          clearInterval(gsiTimer);
+        }
+      }, 500);
+    }
+  } catch (_) {}
 
   // 4) Recuperar datos persistidos (primero sesión/cuentas, luego historial aislado del usuario)
   try { await AUTH.hidratar(); } catch (_) {}

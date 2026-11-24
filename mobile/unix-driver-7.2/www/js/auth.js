@@ -123,6 +123,18 @@ const AUTH = (() => {
     return { ok: false, code: 'NETWORK_ERROR', error: 'No se pudo conectar con el servidor de UniX Driver. Verifica tu conexión e inténtalo de nuevo.' };
   }
 
+  function extraerDetalleBackend(api, respaldo) {
+    if (api && api.data && api.data.detail) {
+      if (typeof api.data.detail === 'string' && api.data.detail.trim()) {
+        return api.data.detail.trim();
+      }
+      if (Array.isArray(api.data.detail) && api.data.detail[0] && api.data.detail[0].msg) {
+        return String(api.data.detail[0].msg);
+      }
+    }
+    return respaldo;
+  }
+
   async function ingresar(email, pass, recordar) {
     if (!emailValido(email)) return { ok: false, code: 'EMAIL_INVALIDO', error: 'El correo no tiene un formato válido.' };
     if (!pass) return { ok: false, code: 'PASS_VACIA', error: 'Escribe tu contraseña.' };
@@ -138,45 +150,103 @@ const AUTH = (() => {
     }
 
     if (api.ok && api.data && typeof api.data.id_usuario === 'number') {
-      limpiarEstadoHistorialEnSesion();
       const idRol = Number(
         api.data.id_rol != null
           ? api.data.id_rol
           : (api.data.rol && api.data.rol.id_rol != null ? api.data.rol.id_rol : 1)
       );
       const estadoUsr = String(api.data.estado || 'ACTIVO').toUpperCase();
-      const g = await guardarLocal(api.data.nombre, email, pass, api.data.id_usuario, 'aws_rds', idRol, estadoUsr);
-      const sesionObj = {
-        id_usuario: g.id_usuario,
-        id_rol: idRol,
-        estado: estadoUsr,
-        email: g.email,
-        nombre: g.nombre,
-        telefono: api.data.telefono || '',
-        fecha_nacimiento: api.data.fecha_nacimiento ? String(api.data.fecha_nacimiento).slice(0, 10) : '',
-        desde: api.data.fecha_registro || new Date().toISOString(),
-        recordar: !!recordar,
-        origen: 'aws_rds'
-      };
-      escribir(K_SES, sesionObj);
-      if (Number(idRol) !== 2 && typeof UI !== 'undefined' && typeof UI.sincronizarHistorialDesdeAws === 'function') {
-        UI.sincronizarHistorialDesdeAws(sesionObj.id_usuario);
-      }
+      await guardarLocal(api.data.nombre, email, pass, api.data.id_usuario, 'aws_rds', idRol, estadoUsr);
+      const sesionObj = guardarSesionDesdeBackend(api.data, recordar, 'aws_rds');
       return { ok: true, usuario: sesionObj };
     }
 
-    // Si respondió 401/403 (Credenciales inválidas)
+    // Mostrar exactamente el detail devuelto por el backend para 401, 403, 404 y otros 4xx
     if (api.status === 401 || api.status === 403) {
-      const detalle = (api.data && api.data.detail) ? api.data.detail : 'Correo o contraseña incorrectos.';
-      return { ok: false, code: 'PASS_INCORRECTA', error: detalle };
+      return {
+        ok: false,
+        code: api.status === 403 ? 'CUENTA_BLOQUEADA' : 'PASS_INCORRECTA',
+        error: extraerDetalleBackend(api, 'Correo o contraseña incorrectos.')
+      };
     }
 
     if (api.status === 404) {
-      const detalle = (api.data && api.data.detail) ? api.data.detail : 'No hay ninguna cuenta con ese correo. Crea una cuenta nueva.';
-      return { ok: false, code: 'NO_EXISTE', error: detalle };
+      return {
+        ok: false,
+        code: 'NO_EXISTE',
+        error: extraerDetalleBackend(api, 'No existe ninguna cuenta registrada con ese correo electrónico.')
+      };
+    }
+
+    if (api.status >= 400 && api.status < 500) {
+      return {
+        ok: false,
+        code: 'LOGIN_ERROR',
+        error: extraerDetalleBackend(api, 'No se pudo iniciar sesión. Verifica tus datos.')
+      };
     }
 
     return { ok: false, code: 'NETWORK_ERROR', error: 'No se pudo conectar con el servidor de UniX Driver. Verifica tu conexión e inténtalo de nuevo.' };
+  }
+
+  function guardarSesionDesdeBackend(usuarioApi, recordar = true, origen = 'aws_rds') {
+    limpiarEstadoHistorialEnSesion();
+    const idRol = Number(
+      usuarioApi.id_rol != null
+        ? usuarioApi.id_rol
+        : (usuarioApi.rol && usuarioApi.rol.id_rol != null ? usuarioApi.rol.id_rol : 1)
+    );
+    const estadoUsr = String(usuarioApi.estado || 'ACTIVO').toUpperCase();
+    const correoUsr = mail(usuarioApi.correo || usuarioApi.email);
+    const nombreUsr = (usuarioApi.nombre || '').trim() || (correoUsr ? correoUsr.split('@')[0] : 'Usuario');
+    const sesionObj = {
+      id_usuario: usuarioApi.id_usuario,
+      id_rol: idRol,
+      estado: estadoUsr,
+      email: correoUsr,
+      correo: correoUsr,
+      nombre: nombreUsr,
+      telefono: usuarioApi.telefono || '',
+      fecha_nacimiento: usuarioApi.fecha_nacimiento ? String(usuarioApi.fecha_nacimiento).slice(0, 10) : '',
+      desde: usuarioApi.fecha_registro || new Date().toISOString(),
+      recordar: !!recordar,
+      origen
+    };
+    escribir(K_SES, sesionObj);
+    if (Number(idRol) !== 2 && typeof UI !== 'undefined' && typeof UI.sincronizarHistorialDesdeAws === 'function') {
+      UI.sincronizarHistorialDesdeAws(sesionObj.id_usuario);
+    }
+    return sesionObj;
+  }
+
+  async function ingresarConGoogle(idToken) {
+    const token = String(idToken || '').trim();
+    if (token.length < 20) {
+      return { ok: false, code: 'GOOGLE_TOKEN_INVALIDO', error: 'No se recibió una credencial válida de Google.' };
+    }
+    try {
+      let usuarioApi = null;
+      if (typeof window !== 'undefined' && window.apiService && typeof window.apiService.loginConGoogle === 'function') {
+        usuarioApi = await window.apiService.loginConGoogle(token);
+      } else {
+        const api = await peticionBackend('/usuarios/auth/google', 'POST', { id_token: token }, 10000);
+        if (!api.ok || !api.data) {
+          throw new Error((api.data && api.data.detail) || 'No se pudo iniciar sesión con Google.');
+        }
+        usuarioApi = api.data;
+      }
+      if (!usuarioApi || typeof usuarioApi.id_usuario !== 'number') {
+        return { ok: false, code: 'GOOGLE_RESPUESTA_INVALIDA', error: 'El servidor no devolvió una sesión válida.' };
+      }
+      const sesionObj = guardarSesionDesdeBackend(usuarioApi, true, 'google_oauth');
+      return { ok: true, usuario: sesionObj };
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'GOOGLE_ERROR',
+        error: (err && err.message) ? err.message : 'No se pudo iniciar sesión con Google. Inténtalo de nuevo.'
+      };
+    }
   }
 
   function limpiarEstadoHistorialEnSesion() {
@@ -239,30 +309,78 @@ const AUTH = (() => {
   }
 
   async function solicitarCodigo(email) {
-    if (!emailValido(email)) return { ok: false, code: 'EMAIL_INVALIDO', error: 'Escribe un correo válido, por ejemplo nombre@correo.com.' };
-    const u = buscar(email);
-    if (!u) return { ok: false, code: 'NO_EXISTE', error: 'Ese correo no está registrado en este dispositivo.' };
-    const codigo = String(Math.floor(100000 + Math.random() * 900000));
-    escribir(K_RESET, { email: u.email, codigo, expira: Date.now() + 15 * 60 * 1000 });
-    return { ok: true, codigo, enviado: false };
+    if (!emailValido(email)) {
+      return { ok: false, code: 'EMAIL_INVALIDO', error: 'Escribe un correo válido, por ejemplo nombre@correo.com.' };
+    }
+    borrar(K_RESET);
+    try {
+      let data = null;
+      if (typeof window !== 'undefined' && window.apiService && typeof window.apiService.solicitarRecuperacion === 'function') {
+        data = await window.apiService.solicitarRecuperacion(mail(email));
+      } else {
+        const api = await peticionBackend('/usuarios/recuperar/solicitar', 'POST', { correo: mail(email) }, 12000);
+        if (!api.ok) {
+          throw new Error(extraerDetalleBackend(api, 'No se pudo enviar el código de recuperación.'));
+        }
+        data = api.data;
+      }
+      return {
+        ok: true,
+        enviado: true,
+        mensaje: (data && data.mensaje)
+          ? 'Revisa tu bandeja de entrada (o carpeta de spam) e ingresa el código de 6 dígitos.'
+          : 'Revisa tu bandeja de entrada (o carpeta de spam) e ingresa el código de 6 dígitos.'
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'RECUPERACION_ERROR',
+        error: (err && err.message) ? err.message : 'No se pudo enviar el código de recuperación. Inténtalo nuevamente.'
+      };
+    }
   }
 
   async function cambiarConCodigo(email, codigo, pass, pass2) {
-    const r = leer(K_RESET, null);
-    if (!r) return { ok: false, code: 'SIN_SOLICITUD', error: 'Primero genera un código de recuperación.' };
-    if (r.email !== mail(email)) return { ok: false, code: 'EMAIL_DISTINTO', error: 'El correo no coincide con la solicitud.' };
-    if (Date.now() > r.expira) return { ok: false, code: 'CODIGO_EXPIRADO', error: 'El código expiró. Genera uno nuevo.' };
-    if (String(codigo).trim() !== r.codigo) return { ok: false, code: 'CODIGO_INVALIDO', error: 'El código no es correcto.' };
-    if (!pass || String(pass).length < 6) return { ok: false, code: 'PASS_CORTA', error: 'La contraseña debe tener al menos 6 caracteres.' };
-    if (pass !== pass2) return { ok: false, code: 'PASS_DISTINTA', error: 'Las contraseñas no coinciden.' };
-    const lista = usuarios();
-    const u = lista.find(x => x.email === mail(email));
-    if (!u) return { ok: false, code: 'NO_EXISTE', error: 'La cuenta ya no existe.' };
-    const s = salt();
-    u.salt = s; u.hash = await hash(pass, s);
-    escribir(K_USERS, lista);
+    if (!emailValido(email)) {
+      return { ok: false, code: 'EMAIL_INVALIDO', error: 'Escribe un correo válido.' };
+    }
+    const codigoLimpio = String(codigo || '').trim();
+    if (!/^\d{6}$/.test(codigoLimpio)) {
+      return { ok: false, code: 'CODIGO_INVALIDO', error: 'Ingresa el código de 6 dígitos enviado a tu correo.' };
+    }
+    if (!pass || String(pass).length < 6) {
+      return { ok: false, code: 'PASS_CORTA', error: 'La contraseña debe tener al menos 6 caracteres.' };
+    }
+    if (pass !== pass2) {
+      return { ok: false, code: 'PASS_DISTINTA', error: 'Las contraseñas no coinciden.' };
+    }
     borrar(K_RESET);
-    return { ok: true };
+    try {
+      let data = null;
+      if (typeof window !== 'undefined' && window.apiService && typeof window.apiService.confirmarRecuperacion === 'function') {
+        data = await window.apiService.confirmarRecuperacion(mail(email), codigoLimpio, String(pass));
+      } else {
+        const api = await peticionBackend('/usuarios/recuperar/confirmar', 'POST', {
+          correo: mail(email),
+          codigo: codigoLimpio,
+          nueva_contrasena: String(pass)
+        }, 10000);
+        if (!api.ok) {
+          throw new Error(extraerDetalleBackend(api, 'No se pudo actualizar la contraseña.'));
+        }
+        data = api.data;
+      }
+      return {
+        ok: true,
+        mensaje: (data && data.mensaje) || 'Contraseña actualizada correctamente. Ya puedes iniciar sesión.'
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'RECUPERACION_ERROR',
+        error: (err && err.message) ? err.message : 'No se pudo actualizar la contraseña. Verifica el código e inténtalo de nuevo.'
+      };
+    }
   }
 
   /* Guarda la cuenta también en el dispositivo: permite ingresar sin conexión. */
@@ -286,9 +404,20 @@ const AUTH = (() => {
   }
 
   function google() {
+    const clientId = (typeof window !== 'undefined' && typeof window.UNIX_GOOGLE_CLIENT_ID === 'string')
+      ? window.UNIX_GOOGLE_CLIENT_ID.trim()
+      : '';
+    if (!clientId) {
+      return {
+        ok: false,
+        code: 'GOOGLE_NO_CONFIGURADO',
+        error: 'El acceso con Google no está configurado en esta instalación. Inicia sesión con tu correo y contraseña.'
+      };
+    }
     return {
-      ok: false, code: 'GOOGLE_NO_DISPONIBLE',
-      error: 'El acceso con Google no está habilitado en este momento. Inicia sesión con tu correo y contraseña.'
+      ok: false,
+      code: 'GOOGLE_NO_DISPONIBLE',
+      error: 'No se pudo conectar con Google. Verifica tu conexión a internet o inicia sesión con tu correo y contraseña.'
     };
   }
 
@@ -301,7 +430,7 @@ const AUTH = (() => {
   }
 
   return {
-    registrar, ingresar, sesion, sesionActual, salir, cerrarSesion, actualizarSesion, invitado, solicitarCodigo, cambiarConCodigo, google,
+    registrar, ingresar, ingresarConGoogle, sesion, sesionActual, salir, cerrarSesion, actualizarSesion, invitado, solicitarCodigo, cambiarConCodigo, google,
     eliminarCuenta, emailValido, hidratar,
     get nubeActiva() { return false; },
     get awsActivo() { return true; }
