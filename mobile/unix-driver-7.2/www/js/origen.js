@@ -225,7 +225,9 @@ const ORIGEN_UI = (() => {
         const rv = await MAPA.reversa(c.lat, c.lon);
         if (rv && rv.nombre) { nombre = rv.nombre; dir = rv.detalle || dir; }
       } catch (_) {}
-      aplicar({ nombre, direccion: dir, lat: c.lat, lon: c.lon, fuente: 'gps' });
+      const origenGps = { nombre, barrio: nombre, direccion: dir, lat: c.lat, lon: c.lon, fuente: 'gps' };
+      if (typeof guardarOrigenGPS === 'function') guardarOrigenGPS(origenGps);
+      aplicar(origenGps);
       cerrar();
     } catch (e) {
       const negado = e && (e.code === 1 || /denied|permiso/i.test(String(e.message || '')));
@@ -234,6 +236,61 @@ const ORIGEN_UI = (() => {
         : 'No se pudo obtener tu ubicación. Elige el origen manualmente.');
     } finally {
       if (btn) btn.disabled = false;
+    }
+  }
+
+  async function detectarUbicacionInicial() {
+    if (typeof trip !== 'undefined' && trip && trip.origen && trip.origen.fuente && trip.origen.fuente !== 'gps') {
+      return true;
+    }
+    if (typeof obtenerOrigenGPS === 'function') {
+      const previo = obtenerOrigenGPS();
+      if (previo) {
+        aplicar(previo);
+        return true;
+      }
+    }
+    try {
+      const c = await leerGPS();
+      if (!c || !Number.isFinite(Number(c.lat)) || !Number.isFinite(Number(c.lon))) return false;
+      if (typeof trip !== 'undefined' && trip && trip.origen && trip.origen.fuente && trip.origen.fuente !== 'gps') {
+        return true;
+      }
+      const lat = Number(c.lat);
+      const lon = Number(c.lon);
+      const nombre = 'Mi ubicación actual';
+      const dir = lat.toFixed(5) + ', ' + lon.toFixed(5);
+      const origenInicial = { nombre, barrio: nombre, direccion: dir, lat, lon, fuente: 'gps' };
+      if (typeof guardarOrigenGPS === 'function') guardarOrigenGPS(origenInicial);
+      aplicar(origenInicial);
+      try {
+        const rv = await MAPA.reversa(lat, lon);
+        if (rv && rv.nombre) {
+          const actualizado = {
+            nombre: rv.nombre,
+            barrio: rv.nombre,
+            direccion: rv.detalle || dir,
+            lat,
+            lon,
+            fuente: 'gps'
+          };
+          if (typeof guardarOrigenGPS === 'function') guardarOrigenGPS(actualizado);
+          if (typeof trip !== 'undefined' && trip && (!trip.origen || trip.origen.fuente === 'gps')) {
+            aplicar(actualizado);
+          }
+        }
+      } catch (_) {}
+      return true;
+    } catch (_) {
+      if (typeof trip !== 'undefined' && trip && !trip.origen) {
+        const ol = el('origenLabel');
+        if (ol) {
+          ol.textContent = 'Selecciona tu punto de origen';
+          ol.classList.add('is-placeholder');
+        }
+        setText('resOrigen', '—');
+      }
+      return false;
     }
   }
 
@@ -292,6 +349,6 @@ const ORIGEN_UI = (() => {
     cerrar();
   }
 
-  return { abrir, cerrar, filtrar, buscarDireccion, usarGPS, elegir, elegirFrecuente, pintarSugerencias,
+  return { abrir, cerrar, filtrar, buscarDireccion, usarGPS, detectarUbicacionInicial, elegir, elegirFrecuente, pintarSugerencias,
     get buscando() { return buscando; } };
 })();

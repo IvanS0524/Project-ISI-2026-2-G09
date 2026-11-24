@@ -14,6 +14,8 @@ const ADMIN = (() => {
     tabActual: 'panel',
     filtroUsuarios: 'todos',
     busquedaUsuarios: '',
+    filtroComisionesPlat: 'todas',
+    ordenComisiones: 'recientes',
     usuarios: [],
     viajes: [],
     comisiones: [],
@@ -331,6 +333,108 @@ const ADMIN = (() => {
     }
   }
 
+  function plataformaComision(c) {
+    if (c && c.viaje && c.viaje.oferta && c.viaje.oferta.plataforma && c.viaje.oferta.plataforma.nombre) {
+      return String(c.viaje.oferta.plataforma.nombre).trim();
+    }
+    if (c && c.viaje && c.viaje.plataforma) {
+      return String(c.viaje.plataforma).trim();
+    }
+    return '';
+  }
+
+  function montoComisionNum(c, pctFallback) {
+    if (c && c.monto_calculado != null && isFinite(Number(c.monto_calculado))) {
+      return Number(c.monto_calculado);
+    }
+    const tasa = Number(c && c.porcentaje_aplicado) || pctFallback;
+    const base = (c && c.viaje) ? precioViaje(c.viaje) : 0;
+    return (base * tasa) / 100;
+  }
+
+  function renderComisionesViajes() {
+    const pct = obtenerPctVigenteNum();
+    const contCom = $('adminComisionesViajesList');
+    const elCount = $('adminComisionesCount');
+    const selOrden = $('adminComisionesOrden');
+
+    document.querySelectorAll('#adminComisionesPlatChips .admin-chip').forEach(btn => {
+      btn.classList.toggle('active', btn.getAttribute('data-plat') === state.filtroComisionesPlat);
+    });
+    if (selOrden && selOrden.value !== state.ordenComisiones) {
+      selOrden.value = state.ordenComisiones;
+    }
+
+    const total = Array.isArray(state.comisiones) ? state.comisiones.length : 0;
+    const filtroPlat = String(state.filtroComisionesPlat || 'todas').toLowerCase();
+
+    const filtradas = (Array.isArray(state.comisiones) ? state.comisiones : []).filter(c => {
+      if (filtroPlat === 'todas') return true;
+      return plataformaComision(c).toLowerCase() === filtroPlat;
+    });
+
+    const ordenadas = filtradas.slice().sort((a, b) => {
+      const idDiff = (Number(b.id_comision) || 0) - (Number(a.id_comision) || 0);
+      if (state.ordenComisiones === 'precio_desc') {
+        const diff = montoComisionNum(b, pct) - montoComisionNum(a, pct);
+        return diff !== 0 ? diff : idDiff;
+      }
+      if (state.ordenComisiones === 'precio_asc') {
+        const diff = montoComisionNum(a, pct) - montoComisionNum(b, pct);
+        return diff !== 0 ? diff : idDiff;
+      }
+      return idDiff;
+    });
+
+    if (elCount) {
+      elCount.textContent = `Mostrando ${ordenadas.length} de ${total} comisiones`;
+    }
+    if (!contCom) return;
+
+    if (!total) {
+      contCom.innerHTML = '<div class="admin-empty">Aún no hay comisiones generadas por viajes completados.</div>';
+      return;
+    }
+
+    if (!ordenadas.length) {
+      contCom.innerHTML = '<div class="admin-empty">No hay comisiones para este filtro</div>';
+      return;
+    }
+
+    contCom.innerHTML = ordenadas.map(c => {
+      const tasaAplicada = Number(c.porcentaje_aplicado) || pct;
+      const monto = montoComisionNum(c, pct);
+      const precioFinal = (c.viaje && precioViaje(c.viaje) > 0)
+        ? precioViaje(c.viaje)
+        : (tasaAplicada > 0 && monto > 0 ? Math.round((monto * 100) / tasaAplicada) : 0);
+      const plat = plataformaComision(c);
+      const estCom = String(c.estado || 'GENERADA').toUpperCase();
+      const clsCom = estCom === 'ANULADA' ? 'danger' : 'ok';
+      return `<div class="admin-hist-row" data-comision-id="${esc(c.id_comision)}" data-plat="${esc(plat.toLowerCase())}">
+        <div>
+          <b>Comisión #${esc(c.id_comision)} · Viaje #${esc(c.id_viaje)}${plat ? ' · ' + esc(plat) : ''}</b>
+          <span>${esc(formatoFecha(c.fecha_generacion))} · Tarifa base: ${esc(formatoPesos(precioFinal))} · Tasa: ${esc(formatoPct(c.porcentaje_aplicado))}</span>
+        </div>
+        <div class="admin-trip-right">
+          <b class="admin-trip-price">${esc(formatoPesos(monto))}</b>
+          <span class="admin-status-pill ${clsCom}">${esc(estCom)}</span>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  function setFiltroComisionesPlat(plat) {
+    const val = String(plat || 'todas').toLowerCase();
+    state.filtroComisionesPlat = ['todas', 'uber', 'didi', 'indrive'].includes(val) ? val : 'todas';
+    renderComisionesViajes();
+  }
+
+  function setOrdenComisiones(orden) {
+    const val = String(orden || 'recientes');
+    state.ordenComisiones = ['recientes', 'precio_desc', 'precio_asc'].includes(val) ? val : 'recientes';
+    renderComisionesViajes();
+  }
+
   /* ============ 3. Render Pestaña COMISIÓN ============ */
   function renderComision() {
     const pct = obtenerPctVigenteNum();
@@ -368,35 +472,7 @@ const ADMIN = (() => {
       }
     }
 
-    const contCom = $('adminComisionesViajesList');
-    if (contCom) {
-      if (!state.comisiones.length) {
-        contCom.innerHTML = '<div class="admin-empty">Aún no hay comisiones generadas por viajes completados.</div>';
-      } else {
-        contCom.innerHTML = state.comisiones.slice(0, 15).map(c => {
-          const tasaAplicada = Number(c.porcentaje_aplicado) || pct;
-          const monto = c.monto_calculado != null
-            ? Number(c.monto_calculado)
-            : ((c.viaje ? precioViaje(c.viaje) : 0) * tasaAplicada) / 100;
-          const precioFinal = (c.viaje && precioViaje(c.viaje) > 0)
-            ? precioViaje(c.viaje)
-            : (tasaAplicada > 0 && monto > 0 ? Math.round((monto * 100) / tasaAplicada) : 0);
-          const plat = c.viaje ? nombrePlataforma(c.viaje) : '';
-          const estCom = String(c.estado || 'GENERADA').toUpperCase();
-          const clsCom = estCom === 'ANULADA' ? 'danger' : 'ok';
-          return `<div class="admin-hist-row">
-            <div>
-              <b>Comisión #${esc(c.id_comision)} · Viaje #${esc(c.id_viaje)}${plat ? ' · ' + esc(plat) : ''}</b>
-              <span>${esc(formatoFecha(c.fecha_generacion))} · Tarifa base: ${esc(formatoPesos(precioFinal))} · Tasa: ${esc(formatoPct(c.porcentaje_aplicado))}</span>
-            </div>
-            <div class="admin-trip-right">
-              <b class="admin-trip-price">${esc(formatoPesos(monto))}</b>
-              <span class="admin-status-pill ${clsCom}">${esc(estCom)}</span>
-            </div>
-          </div>`;
-        }).join('');
-      }
-    }
+    renderComisionesViajes();
   }
 
   function actualizarPreviewComision() {
@@ -771,6 +847,8 @@ const ADMIN = (() => {
     actualizarPreviewComision,
     guardarComision,
     activarConfiguracionHistorica,
+    setFiltroComisionesPlat,
+    setOrdenComisiones,
     abrirPerfilAdmin,
     cerrarPerfilAdmin,
     guardarPerfilAdmin,

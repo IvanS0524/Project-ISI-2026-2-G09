@@ -39,11 +39,11 @@ const AUTH_UI = (() => {
       }
     }
     // Si la pantalla de acceso está oculta, se muestra (p. ej. al tocar "Crear cuenta" desde otro sitio)
-    try { if (typeof UI !== 'undefined' && UI.goToScreen) UI.goToScreen(0, false); } catch (_) {}
+    try { if (typeof UI !== 'undefined' && UI.goToScreen) UI.goToScreen(0, false); } catch (_) { }
     const panel = document.getElementById('tab' + n.charAt(0).toUpperCase() + n.slice(1));
-    if (panel && panel.scrollIntoView) { try { panel.scrollIntoView({ block: 'nearest' }); } catch (_) {} }
+    if (panel && panel.scrollIntoView) { try { panel.scrollIntoView({ block: 'nearest' }); } catch (_) { } }
     const first = panel && panel.querySelector('input');
-    if (first) setTimeout(() => { try { first.focus(); } catch (_) {} }, 120);
+    if (first) setTimeout(() => { try { first.focus(); } catch (_) { } }, 120);
   }
 
   function entrar(usuario) {
@@ -66,10 +66,13 @@ const AUTH_UI = (() => {
     UI.actualizarBadgeUsuario();
     UI.limpiarUIviaje();
     UI.goToScreen(1, true);
+    if (typeof ORIGEN_UI !== 'undefined' && typeof ORIGEN_UI.detectarUbicacionInicial === 'function') {
+      ORIGEN_UI.detectarUbicacionInicial();
+    }
     if (ses && ses.id_usuario && !ses.invitado && typeof UI.sincronizarHistorialDesdeAws === 'function') {
       UI.sincronizarHistorialDesdeAws(ses.id_usuario);
     }
-    if (typeof MAPA !== 'undefined') setTimeout(() => { try { MAPA.invalidar(); } catch (_) {} }, 240);
+    if (typeof MAPA !== 'undefined') setTimeout(() => { try { MAPA.invalidar(); } catch (_) { } }, 240);
   }
 
   async function ingresar() {
@@ -115,8 +118,10 @@ const AUTH_UI = (() => {
     set('regNotice', 'Cuenta creada para <b>' + r.usuario.email + '</b>. Ya puedes ingresar.', 'success');
     document.getElementById('aEmail').value = r.usuario.email;
     document.getElementById('aPass').value = '';
-    setTimeout(() => { tab('login'); set('authNotice', 'Cuenta creada. Escribe tu contraseña para ingresar.', 'success');
-      const ap = document.getElementById('aPass'); if (ap) { try { ap.focus(); } catch (_) {} } }, 900);
+    setTimeout(() => {
+      tab('login'); set('authNotice', 'Cuenta creada. Escribe tu contraseña para ingresar.', 'success');
+      const ap = document.getElementById('aPass'); if (ap) { try { ap.focus(); } catch (_) { } }
+    }, 900);
   }
 
   async function solicitarCodigo() {
@@ -134,7 +139,7 @@ const AUTH_UI = (() => {
     if (paso2) paso2.classList.remove('hidden');
     set('recNotice', 'Revisa tu bandeja de entrada (o carpeta de spam) e ingresa el código de 6 dígitos.', 'success');
     const codeInp = document.getElementById('recCode');
-    if (codeInp) setTimeout(() => { try { codeInp.focus(); } catch (_) {} }, 120);
+    if (codeInp) setTimeout(() => { try { codeInp.focus(); } catch (_) { } }, 120);
   }
 
   async function cambiarConCodigo() {
@@ -168,11 +173,23 @@ const AUTH_UI = (() => {
 
   let googleInicializado = false;
   let googleClientIdActivo = '';
+  let googleEnProgreso = false;
 
   function obtenerGoogleClientId() {
     return (typeof window !== 'undefined' && typeof window.UNIX_GOOGLE_CLIENT_ID === 'string')
       ? window.UNIX_GOOGLE_CLIENT_ID.trim()
       : '';
+  }
+
+  function esAndroidNativo() {
+    if (typeof AUTH !== 'undefined' && typeof AUTH.esPlataformaNativa === 'function') {
+      return AUTH.esPlataformaNativa();
+    }
+    try {
+      return !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+    } catch (_) {
+      return false;
+    }
   }
 
   async function manejarCredencialGoogle(response) {
@@ -194,6 +211,26 @@ const AUTH_UI = (() => {
 
   function inicializarGoogle() {
     const clientId = obtenerGoogleClientId();
+    const cont = document.getElementById('googleGsiContainer');
+    const fallbackBtn = document.getElementById('authGoogleBtn');
+
+    // En Android nativo (Capacitor): no usar el iframe/popup web gsi/client;
+    // mantener visible el botón nativo estilizado y pre-inicializar el plugin SocialLogin.
+    if (esAndroidNativo()) {
+      if (cont) {
+        cont.innerHTML = '';
+        cont.classList.add('hidden');
+      }
+      if (fallbackBtn) {
+        fallbackBtn.classList.remove('hidden');
+      }
+      if (clientId && typeof AUTH !== 'undefined' && typeof AUTH.inicializarGoogleNativo === 'function') {
+        Promise.resolve(AUTH.inicializarGoogleNativo(clientId)).catch(() => { });
+      }
+      return true;
+    }
+
+    // En Web (PC): mantener intacto el flujo con Google Identity Services (gsi/client)
     if (!clientId) return false;
     const gsi = (typeof window !== 'undefined' && window.google && window.google.accounts && window.google.accounts.id)
       ? window.google.accounts.id
@@ -212,8 +249,6 @@ const AUTH_UI = (() => {
         googleClientIdActivo = clientId;
       }
 
-      const cont = document.getElementById('googleGsiContainer');
-      const fallbackBtn = document.getElementById('authGoogleBtn');
       const wrap = document.getElementById('googleBtnWrap');
       if (cont && typeof gsi.renderButton === 'function') {
         const ancho = Math.min(340, Math.max(240, (wrap && wrap.clientWidth) ? wrap.clientWidth : 320));
@@ -238,7 +273,8 @@ const AUTH_UI = (() => {
     }
   }
 
-  function google() {
+  async function google() {
+    if (googleEnProgreso) return;
     set('googleNotice', '');
     const clientId = obtenerGoogleClientId();
     if (!clientId) {
@@ -249,6 +285,38 @@ const AUTH_UI = (() => {
       set('googleNotice', 'Sin conexión a internet. Conéctate para continuar con Google o usa tu correo y contraseña.', 'error');
       return;
     }
+
+    // Flujo nativo en Android APK con @capgo/capacitor-social-login (Credential Manager)
+    if (esAndroidNativo()) {
+      const btn = document.getElementById('authGoogleBtn');
+      const labelSpan = btn ? btn.querySelector('span') : null;
+      const textoOriginal = labelSpan ? labelSpan.textContent : 'Continuar con Google';
+      googleEnProgreso = true;
+      if (btn) btn.disabled = true;
+      if (labelSpan) labelSpan.textContent = 'Conectando con Google…';
+      set('googleNotice', 'Abriendo selector de cuentas de Google…', 'info');
+
+      let r;
+      try {
+        r = await AUTH.loginGoogleNativo();
+      } catch (e) {
+        r = { ok: false, error: (e && e.message) || 'No se pudo iniciar sesión con Google. Inténtalo de nuevo.' };
+      } finally {
+        googleEnProgreso = false;
+        if (btn) btn.disabled = false;
+        if (labelSpan) labelSpan.textContent = textoOriginal;
+      }
+
+      if (!r || !r.ok) {
+        set('googleNotice', (r && r.error) || 'No se pudo iniciar sesión con Google.', 'error');
+        return;
+      }
+      set('googleNotice', '');
+      entrar(r.usuario);
+      return;
+    }
+
+    // Flujo Web (PC) con gsi/client
     const gsi = (typeof window !== 'undefined' && window.google && window.google.accounts && window.google.accounts.id)
       ? window.google.accounts.id
       : null;
@@ -266,7 +334,7 @@ const AUTH_UI = (() => {
           }
         });
         return;
-      } catch (_) {}
+      } catch (_) { }
     }
     set('googleNotice', 'No se pudo iniciar el selector de Google. Inicia sesión con tu correo y contraseña.', 'error');
   }
@@ -337,19 +405,19 @@ document.addEventListener('click', ev => {
   if (fn) fn(b.dataset.tab);
 }, true);
 
-try { window.AUTH_UI = AUTH_UI; } catch (_) {}
+try { window.AUTH_UI = AUTH_UI; } catch (_) { }
 
 document.addEventListener('DOMContentLoaded', async () => {
   // 1) Datos: destinos + tarifas
   let n = 0;
   try { n = await cargarDestinos(); } catch (e) { console.warn('Destinos:', e); }
-  try { UI.renderFrecuentes(); } catch (_) {}
+  try { UI.renderFrecuentes(); } catch (_) { }
 
   // 2) Reloj
-  try { UI.reloj(); setInterval(UI.reloj, 30000); } catch (_) {}
+  try { UI.reloj(); setInterval(UI.reloj, 30000); } catch (_) { }
 
   // 3) Pestañas de autenticación y Google Identity Services
-  try { AUTH_UI.tab('login'); } catch (_) {}
+  try { AUTH_UI.tab('login'); } catch (_) { }
   try {
     if (!AUTH_UI.inicializarGoogle() && window.UNIX_GOOGLE_CLIENT_ID) {
       let intentosGsi = 0;
@@ -360,11 +428,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
       }, 500);
     }
-  } catch (_) {}
+  } catch (_) { }
 
   // 4) Recuperar datos persistidos (primero sesión/cuentas, luego historial aislado del usuario)
-  try { await AUTH.hidratar(); } catch (_) {}
-  try { await hidratarPersistencia(); } catch (_) {}
+  try { await AUTH.hidratar(); } catch (_) { }
+  try { await hidratarPersistencia(); } catch (_) { }
 
   // 5) Sesión existente → entrar directo (Administrador o Pasajero)
   const s = AUTH.sesionActual();
@@ -372,7 +440,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (s && Number(s.id_rol) === 2 && typeof ADMIN !== 'undefined' && typeof ADMIN.abrir === 'function') {
     ADMIN.abrir();
   } else if (s && (s.nombre || s.email || s.invitado)) {
+    UI.limpiarUIviaje();
     UI.goToScreen(1, true);
+    if (typeof ORIGEN_UI !== 'undefined' && typeof ORIGEN_UI.detectarUbicacionInicial === 'function') {
+      ORIGEN_UI.detectarUbicacionInicial();
+    }
     if (s.id_usuario && !s.invitado && typeof UI.sincronizarHistorialDesdeAws === 'function') {
       UI.sincronizarHistorialDesdeAws(s.id_usuario);
     }
@@ -391,14 +463,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // 7) Mapa base de la pantalla principal
   if (typeof MAPA !== 'undefined' && MAPA.disponible) {
-    setTimeout(() => { try { MAPA.invalidar(); } catch (_) {} }, 320);
+    setTimeout(() => { try { MAPA.invalidar(); } catch (_) { } }, 320);
   }
 
   // 8) Botón Atrás de Android
   const onBack = () => UI.atras();
   document.addEventListener('backbutton', onBack, false);
   if (window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.App) {
-    try { Capacitor.Plugins.App.addListener('backButton', onBack); } catch (_) {}
+    try { Capacitor.Plugins.App.addListener('backButton', onBack); } catch (_) { }
   }
   document.body.classList.add('nativo');
 
@@ -412,5 +484,5 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 // Pausa/reanudación: el WebView conserva el estado y los mapas se recalculan
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && typeof MAPA !== 'undefined') { try { MAPA.invalidar(); } catch (_) {} }
+  if (!document.hidden && typeof MAPA !== 'undefined') { try { MAPA.invalidar(); } catch (_) { } }
 });

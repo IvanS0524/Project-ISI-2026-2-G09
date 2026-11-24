@@ -150,7 +150,14 @@ const FLOW = (() => {
       direccion: o.direccion || '',
       lat: Number(o.lat), lon: Number(o.lon), fuente: o.fuente || 'manual'
     };
-    setText('origenLabel', trip.origen.nombre);
+    if (trip.origen.fuente === 'gps' && typeof guardarOrigenGPS === 'function') {
+      guardarOrigenGPS(trip.origen);
+    }
+    const ol = $('origenLabel');
+    if (ol) {
+      ol.textContent = trip.origen.nombre;
+      ol.classList.remove('is-placeholder');
+    }
     setText('resOrigen', trip.origen.nombre);
     setText('origenSub', [trip.origen.direccion, trip.origen.fuente === 'gps' ? 'ubicación actual' : null]
       .filter(Boolean).join(' · ') || 'Origen seleccionado');
@@ -242,11 +249,17 @@ const FLOW = (() => {
     };
 
     if (!trip.origen || !trip.destino) {
-      chip.className = 'zone-chip hidden';
-      chip.textContent = '';
+      if (!trip.origen && trip.destino) {
+        chip.className = 'zone-chip';
+        chip.classList.remove('hidden');
+        chip.textContent = 'Selecciona tu punto de origen para calcular la tarifa';
+      } else {
+        chip.className = 'zone-chip hidden';
+        chip.textContent = '';
+      }
       if (precio) precio.textContent = '—';
       trip.tarifa = 0; trip.tarifaOk = false;
-      setBtnBuscar(btn, true, 'Buscar opciones');
+      setBtnBuscar(btn, false, 'Buscar opciones');
       return;
     }
 
@@ -297,7 +310,13 @@ const FLOW = (() => {
       UI.setNotice('searchNotice', 'Hay una solicitud en curso. Termínala o cancélala antes de crear otra.', 'error');
       return;
     }
-    if (!trip.origen) { UI.setNotice('searchNotice', 'Elige el origen del viaje.', 'error'); return; }
+    if (!trip.origen) {
+      UI.setNotice('searchNotice', 'Selecciona tu punto de origen para continuar.', 'error');
+      if (typeof ORIGEN_UI !== 'undefined' && typeof ORIGEN_UI.abrir === 'function') {
+        ORIGEN_UI.abrir();
+      }
+      return;
+    }
     if (!trip.destino) { UI.setNotice('searchNotice', 'Elige el destino del viaje.', 'error'); return; }
     if (trip.rutaKm == null) {
       UI.setNotice('searchNotice', trip.rutaError || 'No se pudo calcular la distancia por carretera.', 'error');

@@ -9,8 +9,32 @@
    ============================================================ */
 
 const CFG_TAR = () => (window.UNIX_CONFIG && UNIX_CONFIG.tarifas) || {};
-const ORIGEN_SUGERIDO = (window.UNIX_CONFIG && UNIX_CONFIG.origenSugerido) ||
-  { nombre: 'Universidad de Cartagena', barrio: 'Zaragocilla', direccion: 'Campus Piedra de Bolívar', lat: 10.401904, lon: -75.508695 };
+const ORIGEN_SUGERIDO = (window.UNIX_CONFIG && UNIX_CONFIG.origenSugerido) || null;
+let ultimoOrigenGPS = null;
+
+function guardarOrigenGPS(o) {
+  if (!o || o.lat == null || o.lon == null) return null;
+  const lat = Number(o.lat);
+  const lon = Number(o.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) return null;
+  ultimoOrigenGPS = {
+    nombre: o.nombre || 'Mi ubicación actual',
+    barrio: o.barrio || o.nombre || 'Mi ubicación actual',
+    direccion: o.direccion || '',
+    lat,
+    lon,
+    fuente: 'gps'
+  };
+  return Object.assign({}, ultimoOrigenGPS);
+}
+
+function obtenerOrigenGPS() {
+  return ultimoOrigenGPS ? Object.assign({}, ultimoOrigenGPS) : null;
+}
+
+function limpiarOrigenGPS() {
+  ultimoOrigenGPS = null;
+}
 
 let COMISION_PCT = 0.10;
 const LS_HIST_LEGACY = 'unixdriver.historial.v2';
@@ -50,14 +74,7 @@ function nuevoTrip() {
     requestId: seqSolicitud,
     estado: ESTADOS.INICIAL,
     vehiculo: 'moto',
-    origen: {
-      nombre: ORIGEN_SUGERIDO.nombre || 'Universidad de Cartagena',
-      barrio: ORIGEN_SUGERIDO.barrio || 'Universidad de Cartagena',
-      direccion: ORIGEN_SUGERIDO.direccion || '',
-      lat: Number(ORIGEN_SUGERIDO.lat || 10.401904),
-      lon: Number(ORIGEN_SUGERIDO.lon || -75.508695),
-      fuente: 'sugerido'
-    },
+    origen: obtenerOrigenGPS(),
     destino: null,
     rutaKm: null,          // km por carretera (solo si el proveedor respondió)
     rutaMin: null,
@@ -165,6 +182,7 @@ function limpiarHistorialEnMemoria() {
   historialMemoria = [];
   historialMemoriaUsuarioId = null;
   ultimoViajeMemoria = null;
+  limpiarOrigenGPS();
   limpiarTimers();
   trip = nuevoTrip();
 }

@@ -219,6 +219,117 @@ const AUTH = (() => {
     return sesionObj;
   }
 
+  let socialLoginInitClientId = '';
+
+  function esPlataformaNativa() {
+    try {
+      return !!(
+        typeof window !== 'undefined' &&
+        window.Capacitor &&
+        typeof window.Capacitor.isNativePlatform === 'function' &&
+        window.Capacitor.isNativePlatform()
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function obtenerPluginSocialLogin() {
+    try {
+      if (typeof window !== 'undefined' && window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.SocialLogin) {
+        return window.Capacitor.Plugins.SocialLogin;
+      }
+      if (typeof window !== 'undefined' && window.SocialLogin) {
+        return window.SocialLogin;
+      }
+    } catch (_) { }
+    return null;
+  }
+
+  async function inicializarGoogleNativo(clientId) {
+    const cid = String(clientId || (typeof window !== 'undefined' ? window.UNIX_GOOGLE_CLIENT_ID : '') || '').trim();
+    if (!cid) return false;
+    const plugin = obtenerPluginSocialLogin();
+    if (!plugin || typeof plugin.initialize !== 'function') return false;
+    if (socialLoginInitClientId === cid) return true;
+    await plugin.initialize({
+      google: {
+        webClientId: cid,
+        mode: 'online'
+      }
+    });
+    socialLoginInitClientId = cid;
+    return true;
+  }
+
+  async function loginGoogleNativo() {
+    const clientId = (typeof window !== 'undefined' && typeof window.UNIX_GOOGLE_CLIENT_ID === 'string')
+      ? window.UNIX_GOOGLE_CLIENT_ID.trim()
+      : '';
+    if (!clientId) {
+      return {
+        ok: false,
+        code: 'GOOGLE_NO_CONFIGURADO',
+        error: 'El acceso con Google no está configurado en esta instalación. Inicia sesión con tu correo y contraseña.'
+      };
+    }
+
+    const plugin = obtenerPluginSocialLogin();
+    if (!plugin || typeof plugin.initialize !== 'function' || typeof plugin.login !== 'function') {
+      return {
+        ok: false,
+        code: 'GOOGLE_PLUGIN_NO_DISPONIBLE',
+        error: 'El servicio nativo de Google Sign-In no está disponible en este dispositivo. Inicia sesión con tu correo y contraseña.'
+      };
+    }
+
+    try {
+      await inicializarGoogleNativo(clientId);
+      const res = await plugin.login({
+        provider: 'google',
+        options: {
+          scopes: ['email', 'profile']
+        }
+      });
+      const idToken = String(
+        (res && res.result && res.result.idToken) ||
+        (res && res.idToken) ||
+        ''
+      ).trim();
+
+      if (!idToken) {
+        return {
+          ok: false,
+          code: 'GOOGLE_SIN_TOKEN',
+          error: 'Google no devolvió un token de identidad válido. Inténtalo de nuevo.'
+        };
+      }
+
+      return await ingresarConGoogle(idToken);
+    } catch (err) {
+      const msg = String((err && err.message) || err || '').trim();
+      if (/cancel|canceled|cancelled|dismiss|abort|user_canceled|12501/i.test(msg)) {
+        return {
+          ok: false,
+          code: 'GOOGLE_CANCELADO',
+          error: 'Inicio de sesión con Google cancelado.'
+        };
+      }
+      if (/no credential|no google account|nocredentialexception/i.test(msg)) {
+        return {
+          ok: false,
+          code: 'GOOGLE_SIN_CUENTA',
+          error: 'No se encontró una cuenta de Google activa en el dispositivo. Verifica tus cuentas en Android o usa tu correo y contraseña.'
+        };
+      }
+      return {
+        ok: false,
+        code: 'GOOGLE_ERROR',
+        error: msg || 'No se pudo iniciar sesión con Google. Inténtalo de nuevo.'
+      };
+    }
+  }
+
   async function ingresarConGoogle(idToken) {
     const token = String(idToken || '').trim();
     if (token.length < 20) {
@@ -256,7 +367,7 @@ const AUTH = (() => {
       } else if (typeof limpiarHistorialEnMemoria === 'function') {
         limpiarHistorialEnMemoria();
       }
-    } catch (_) {}
+    } catch (_) { }
     try {
       if (typeof UI !== 'undefined' && typeof UI.limpiarHistorialDOM === 'function') {
         UI.limpiarHistorialDOM();
@@ -270,14 +381,23 @@ const AUTH = (() => {
         const vj = document.getElementById('cuentaViajes');
         if (vj) vj.textContent = '0';
       }
-    } catch (_) {}
+    } catch (_) { }
   }
 
   function sesion() { return leer(K_SES, null); }
   function sesionActual() { return sesion(); }
   function cerrarSesion() {
+    const s = sesion();
     borrar(K_SES);
     limpiarEstadoHistorialEnSesion();
+    if (s && s.origen === 'google_oauth' && esPlataformaNativa()) {
+      try {
+        const plugin = obtenerPluginSocialLogin();
+        if (plugin && typeof plugin.logout === 'function' && socialLoginInitClientId) {
+          Promise.resolve(plugin.logout({ provider: 'google' })).catch(() => { });
+        }
+      } catch (_) { }
+    }
   }
   function salir() { cerrarSesion(); }
   function actualizarSesion(cambios = {}) {
@@ -430,7 +550,8 @@ const AUTH = (() => {
   }
 
   return {
-    registrar, ingresar, ingresarConGoogle, sesion, sesionActual, salir, cerrarSesion, actualizarSesion, invitado, solicitarCodigo, cambiarConCodigo, google,
+    registrar, ingresar, ingresarConGoogle, loginGoogleNativo, inicializarGoogleNativo, esPlataformaNativa,
+    sesion, sesionActual, salir, cerrarSesion, actualizarSesion, invitado, solicitarCodigo, cambiarConCodigo, google,
     eliminarCuenta, emailValido, hidratar,
     get nubeActiva() { return false; },
     get awsActivo() { return true; }
