@@ -155,6 +155,58 @@
       return res.data;
     },
 
+    // 2b. Registro / Inicio de sesión con Google OAuth 2.0 (POST /usuarios/auth/google)
+    async loginConGoogle(idToken) {
+      const res = await peticion('/usuarios/auth/google', {
+        method: 'POST',
+        body: { id_token: String(idToken || '').trim() },
+        timeoutMs: 10000
+      });
+      if (!res.ok) {
+        if (res.redError) {
+          throw new Error('No se pudo conectar con el servidor de UniX Driver. Verifica tu conexión e inténtalo de nuevo.');
+        }
+        throw new Error(extraerError(res, 'No se pudo iniciar sesión con Google'));
+      }
+      return res.data;
+    },
+
+    // 2c. Solicitar código de recuperación de contraseña por correo (POST /usuarios/recuperar/solicitar)
+    async solicitarRecuperacion(correo) {
+      const res = await peticion('/usuarios/recuperar/solicitar', {
+        method: 'POST',
+        body: { correo: String(correo || '').trim().toLowerCase() },
+        timeoutMs: 12000
+      });
+      if (!res.ok) {
+        if (res.redError) {
+          throw new Error('No se pudo conectar con el servidor de UniX Driver. Verifica tu conexión e inténtalo de nuevo.');
+        }
+        throw new Error(extraerError(res, 'No se pudo enviar el código de recuperación'));
+      }
+      return res.data;
+    },
+
+    // 2d. Confirmar código de recuperación y actualizar contraseña (POST /usuarios/recuperar/confirmar)
+    async confirmarRecuperacion(correo, codigo, nuevaContrasena) {
+      const res = await peticion('/usuarios/recuperar/confirmar', {
+        method: 'POST',
+        body: {
+          correo: String(correo || '').trim().toLowerCase(),
+          codigo: String(codigo || '').trim(),
+          nueva_contrasena: String(nuevaContrasena || '')
+        },
+        timeoutMs: 10000
+      });
+      if (!res.ok) {
+        if (res.redError) {
+          throw new Error('No se pudo conectar con el servidor de UniX Driver. Verifica tu conexión e inténtalo de nuevo.');
+        }
+        throw new Error(extraerError(res, 'No se pudo actualizar la contraseña'));
+      }
+      return res.data;
+    },
+
     // 3. Consultar y actualizar perfil (DSS03P -> GET/PUT /usuarios/{id_usuario})
     async obtenerPerfil(idUsuario) {
       const res = await peticion(`/usuarios/${encodeURIComponent(idUsuario)}`, { method: 'GET' });
