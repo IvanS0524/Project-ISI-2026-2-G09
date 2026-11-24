@@ -235,9 +235,45 @@ await gsiCallback({ credential: 'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.fake-googl
 await new Promise(r => setTimeout(r, 150));
 const sesGoogle = JSON.parse(w.localStorage.getItem('unixdriver.sesion.v2') || '{}');
 t('Google OAuth guarda sesión real de RDS y redirige a Pasajero', $('screen1').classList.contains('active') && sesGoogle.correo === 'google.pasajero@gmail.com' && sesGoogle.id_rol === 1 && typeof sesGoogle.id_usuario === 'number');
+// Google Sign-In Nativo en Android (Capacitor + @capgo/capacitor-social-login)
+w.eval('AUTH_UI.salir()'); await new Promise(r => setTimeout(r, 60));
+let nativeInitOpts = null, nativeLoginOpts = null, nativeFailMode = false;
+w.Capacitor = {
+  isNativePlatform: () => true,
+  Plugins: {
+    SocialLogin: {
+      async initialize(opts) { nativeInitOpts = opts; },
+      async login(opts) {
+        nativeLoginOpts = opts;
+        if (nativeFailMode) throw new Error('User cancelled login');
+        return { provider: 'google', result: { idToken: 'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.native-android-token' } };
+      },
+      async logout() {}
+    }
+  }
+};
+w.eval('AUTH_UI.inicializarGoogle()'); await new Promise(r => setTimeout(r, 40));
+t('Android nativo oculta iframe GSI web y mantiene botón nativo visible',
+  $('googleGsiContainer').classList.contains('hidden') && !$('authGoogleBtn').classList.contains('hidden'));
+nativeFailMode = true;
+click($('authGoogleBtn')); await new Promise(r => setTimeout(r, 120));
+t('Android nativo maneja cancelación con aviso claro sin congelar botón',
+  /cancelado/i.test($('googleNotice').textContent) && $('authGoogleBtn').disabled === false);
+nativeFailMode = false;
+click($('authGoogleBtn')); await new Promise(r => setTimeout(r, 180));
+const sesNative = JSON.parse(w.localStorage.getItem('unixdriver.sesion.v2') || '{}');
+t('Android nativo usa SocialLogin con webClientId y scopes, valida en RDS y entra a pantalla principal',
+  nativeInitOpts && nativeInitOpts.google && nativeInitOpts.google.webClientId === 'client-test-123.apps.googleusercontent.com' &&
+  nativeLoginOpts && nativeLoginOpts.provider === 'google' && Array.isArray(nativeLoginOpts.options.scopes) &&
+  $('screen1').classList.contains('active') && sesNative.correo === 'google.pasajero@gmail.com' && $('authGoogleBtn').disabled === false);
+delete w.Capacitor;
 t('Backend AWS activo en AUTH', w.eval('AUTH.awsActivo') === true);
 
 console.log('\n===== 4. COMERCIOS COMO ORIGEN Y DESTINO =====');
+t('con GPS compartido al iniciar sesión el origen usa la ubicación del usuario y no Universidad de Cartagena',
+  !!w.eval('tripActual().origen') &&
+  w.eval('tripActual().origen.fuente') === 'gps' &&
+  !/Universidad de Cartagena/i.test($('origenLabel').textContent));
 const doc = JSON.parse(fs.readFileSync(www + '/data/destinos.json', 'utf8'));
 t('catálogo 100% con coordenadas válidas y >=212 barrios oficiales',
   doc.destinos.filter(x => x.categoria === 'Barrios de Cartagena').length === 212 &&

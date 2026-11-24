@@ -161,20 +161,43 @@ w.fetch = async (url, opts = {}) => {
   }
   if (u.endsWith('/comisiones/')) {
     const pct = configComisionHist[0].porcentaje;
+    const listaCom = [
+      {
+        id_comision: 1,
+        id_viaje: 101,
+        porcentaje_aplicado: pct,
+        fecha_generacion: '2026-11-16T14:40:00',
+        estado: 'GENERADA',
+        monto_calculado: (12000 * pct) / 100,
+        viaje: mockViajes[0]
+      }
+    ];
+    for (let i = 2; i <= 17; i++) {
+      const esDidi = i % 2 === 0;
+      const precio = esDidi ? 8000 + i * 500 : 15000 + i * 400;
+      listaCom.push({
+        id_comision: i,
+        id_viaje: 100 + i,
+        porcentaje_aplicado: pct,
+        fecha_generacion: `2026-11-17T10:${String(i).padStart(2, '0')}:00`,
+        estado: 'GENERADA',
+        monto_calculado: (precio * pct) / 100,
+        viaje: {
+          id_viaje: 100 + i,
+          estado: 'COMPLETADO',
+          precio_final: precio,
+          oferta: {
+            precio_estimado: precio,
+            plataforma: { nombre: esDidi ? 'DiDi' : 'Uber' },
+            busqueda: { origen: 'Centro', destino: 'Bocagrande', id_usuario: 1 }
+          }
+        }
+      });
+    }
     return {
       ok: true,
       status: 200,
-      json: async () => [
-        {
-          id_comision: 1,
-          id_viaje: 101,
-          porcentaje_aplicado: pct,
-          fecha_generacion: '2026-11-16T14:40:00',
-          estado: 'GENERADA',
-          monto_calculado: (12000 * pct) / 100,
-          viaje: mockViajes[0]
-        }
-      ]
+      json: async () => listaCom
     };
   }
   return { ok: true, status: 200, json: async () => ({}) };
@@ -297,6 +320,31 @@ click(btnActivarHist); await new Promise(r => setTimeout(r, 160));
 t('activar configuración histórica con un clic restaura 10% en KPI y COMISION_PCT', $('kpiComisionVigente').textContent === '10%' && w.eval('COMISION_PCT') === 0.10 && /10%/.test($('adminComisionNotice').textContent));
 const comViajesTxt = $('adminComisionesViajesList').textContent;
 t('comisiones generadas por viaje aplica minimización de datos (sin origen/destino)', /Comisión #1 · Viaje #101/.test(comViajesTxt) && /Tarifa base:/.test(comViajesTxt) && !/Bocagrande|Centro/.test(comViajesTxt));
+const filasComInicial = [...d.querySelectorAll('#adminComisionesViajesList .admin-hist-row')];
+t('muestra todas las comisiones sin recorte oculto y ordenadas por id_comision desc',
+  filasComInicial.length === 17 &&
+  $('adminComisionesCount').textContent === 'Mostrando 17 de 17 comisiones' &&
+  filasComInicial[0].getAttribute('data-comision-id') === '17' &&
+  filasComInicial[16].getAttribute('data-comision-id') === '1');
+click(d.querySelector('#adminComisionesPlatChips .admin-chip[data-plat="didi"]'));
+const filasDidi = [...d.querySelectorAll('#adminComisionesViajesList .admin-hist-row')];
+t('filtro chip DiDi muestra solo comisiones DiDi y actualiza contador',
+  filasDidi.length === 8 &&
+  filasDidi.every(r => r.getAttribute('data-plat') === 'didi') &&
+  $('adminComisionesCount').textContent === 'Mostrando 8 de 17 comisiones');
+click(d.querySelector('#adminComisionesPlatChips .admin-chip[data-plat="indrive"]'));
+t('filtro sin resultados muestra estado vacío limpio',
+  /No hay comisiones para este filtro/.test($('adminComisionesViajesList').textContent) &&
+  $('adminComisionesCount').textContent === 'Mostrando 0 de 17 comisiones');
+click(d.querySelector('#adminComisionesPlatChips .admin-chip[data-plat="todas"]'));
+$('adminComisionesOrden').value = 'precio_desc'; w.eval("ADMIN.setOrdenComisiones('precio_desc')");
+const filasPrecioDesc = [...d.querySelectorAll('#adminComisionesViajesList .admin-hist-row')];
+$('adminComisionesOrden').value = 'precio_asc'; w.eval("ADMIN.setOrdenComisiones('precio_asc')");
+const filasPrecioAsc = [...d.querySelectorAll('#adminComisionesViajesList .admin-hist-row')];
+t('ordenamiento por precio ordena mayor a menor y menor a mayor correctamente',
+  filasPrecioDesc[0].getAttribute('data-comision-id') === '17' &&
+  filasPrecioAsc[0].getAttribute('data-comision-id') === '2');
+w.eval("ADMIN.setOrdenComisiones('recientes')");
 click($('btnAdminPerfil')); await new Promise(r => setTimeout(r, 120));
 t('botón perfil admin abre #adminPerfilOverlay con rol y Ley 1581 de 2012', !$('adminPerfilOverlay').classList.contains('hidden') && /ID #99/.test($('adminPerfilRolBadge').textContent) && /Ley 1581 de 2012/.test($('adminPerfilOverlay').textContent));
 $('adminPerfilNombre').value = 'Jorge Herrera Admin'; $('adminPerfilTelefono').value = '3159998877';
@@ -365,12 +413,35 @@ t('usuario #2 sin viajes mantiene #lastTripBox oculto',
 t('historial aislado del usuario #1 se conserva intacto en su propia clave v3.1',
   JSON.parse(w.localStorage.getItem('unixdriver.historial.v3.1') || '[]').length === 2);
 
-// 9) Retorno automático al viaje activo, Banner flotante, Expiración SOLICITADO y No-Show con Sanción
+// 9) Origen sin "Universidad de Cartagena" por defecto (GPS compartido vs. selección manual) + Viaje activo, Banner, Expiración y No-Show
 w.eval('AUTH.cerrarSesion()'); await new Promise(r => setTimeout(r, 40));
+delete w.navigator.geolocation;
 $('aEmail').value = 'luis@correo.com'; $('aPass').value = 'clave123'; click($('authBtn'));
 await new Promise(r => setTimeout(r, 200));
 w.eval('UI.goToScreen(1)'); await new Promise(r => setTimeout(r, 40));
-w.eval("PICKER.elegir('Bocagrande')"); await new Promise(r => setTimeout(r, 250));
+t('sin ubicación compartida no aparece Universidad de Cartagena como origen predeterminado',
+  w.eval('tripActual().origen') === null &&
+  $('origenLabel').textContent.trim() === 'Selecciona tu punto de origen' &&
+  $('origenLabel').classList.contains('is-placeholder') &&
+  $('resOrigen').textContent.trim() === '—' &&
+  !/Universidad de Cartagena/i.test($('origenLabel').textContent));
+w.eval("PICKER.elegir('Bocagrande')"); await new Promise(r => setTimeout(r, 120));
+click($('btnBuscar')); await new Promise(r => setTimeout(r, 60));
+t('sin origen seleccionado pide elegir origen y abre selector #origenOverlay',
+  /Selecciona tu punto de origen/i.test($('searchNotice').textContent) &&
+  !$('origenOverlay').classList.contains('hidden'));
+// Si el usuario comparte su ubicación (GPS), el origen se actualiza automáticamente a su ubicación
+w.navigator.geolocation = {
+  getCurrentPosition: (ok) => ok({ coords: { latitude: 10.4236, longitude: -75.5253 } })
+};
+await w.eval('ORIGEN_UI.usarGPS()');
+await new Promise(r => setTimeout(r, 250));
+t('al compartir ubicación GPS se asigna como origen y calcula ruta hacia el destino',
+  !!w.eval('tripActual().origen') &&
+  w.eval('tripActual().origen.fuente') === 'gps' &&
+  !$('origenLabel').classList.contains('is-placeholder') &&
+  $('origenOverlay').classList.contains('hidden') &&
+  $('resOrigen').textContent.trim() === $('origenLabel').textContent.trim());
 click($('btnBuscar')); await new Promise(r => setTimeout(r, 1100));
 t('UI.pantallaPorEstadoViaje mapea BUSCANDO -> 2', w.eval('UI.pantallaPorEstadoViaje()') === 2);
 const offerEl = d.querySelector('#offers .offer');
