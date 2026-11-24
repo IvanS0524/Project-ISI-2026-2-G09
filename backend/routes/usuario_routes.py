@@ -5,6 +5,9 @@ from sqlalchemy.orm import Session
 
 from backend.database.conexion import get_db
 from backend.schemas.usuario import (
+    GoogleAuthSolicitud,
+    RecuperacionConfirmar,
+    RecuperacionSolicitar,
     UsuarioActualizar,
     UsuarioCrear,
     UsuarioEstadoActualizar,
@@ -57,6 +60,45 @@ def iniciar_sesion(
 ):
     """Autentica las credenciales del usuario y devuelve su perfil público."""
     return usuario_service.autenticar_usuario(db, credenciales)
+
+
+@router.post(
+    "/auth/google",
+    response_model=UsuarioRespuesta,
+    status_code=status.HTTP_200_OK,
+    summary="Autenticar o registrar usuario con Google OAuth 2.0",
+)
+def autenticar_con_google(
+    datos: GoogleAuthSolicitud, db: Session = Depends(get_db)
+):
+    """Verifica el id_token de Google y autentica o registra automáticamente al pasajero en RDS."""
+    return usuario_service.autenticar_con_google(db, datos.id_token)
+
+
+@router.post(
+    "/recuperar/solicitar",
+    status_code=status.HTTP_200_OK,
+    summary="Solicitar código de recuperación de contraseña por correo",
+)
+def solicitar_recuperacion(
+    datos: RecuperacionSolicitar, db: Session = Depends(get_db)
+):
+    """Genera un código de 6 dígitos con vigencia de 15 minutos y lo envía vía Brevo."""
+    return usuario_service.solicitar_recuperacion_contrasena(db, datos.correo)
+
+
+@router.post(
+    "/recuperar/confirmar",
+    status_code=status.HTTP_200_OK,
+    summary="Confirmar código de recuperación y actualizar contraseña",
+)
+def confirmar_recuperacion(
+    datos: RecuperacionConfirmar, db: Session = Depends(get_db)
+):
+    """Valida el código de 6 dígitos y actualiza el hash SHA-256 de la contraseña en RDS."""
+    return usuario_service.confirmar_recuperacion_contrasena(
+        db, datos.correo, datos.codigo, datos.nueva_contrasena
+    )
 
 
 @router.get(

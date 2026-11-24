@@ -1,6 +1,15 @@
 import hashlib
-from typing import Optional
+import json
+import os
+import secrets
+import time
+from pathlib import Path
+from typing import Any, Optional
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
+from dotenv import load_dotenv
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -12,6 +21,18 @@ from backend.schemas.usuario import (
     UsuarioEstadoActualizar,
     UsuarioLogin,
 )
+from backend.services import email_service
+
+ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+load_dotenv(dotenv_path=ENV_PATH)
+
+GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
+GOOGLE_TIMEOUT_SEC = 8
+RECUPERACION_TTL_SEG = 900
+RECUPERACION_MAX_INTENTOS = 5
+
+# Almacenamiento en memoria con TTL de 15 minutos para códigos de recuperación
+_CODIGOS_RECUPERACION: dict[str, dict[str, Any]] = {}
 
 
 def _encriptar_contrasena(contrasena_plana: str) -> str:
@@ -109,3 +130,237 @@ def cambiar_estado_usuario(
     return usuario_repository.actualizar_estado_usuario(
         db, usuario, datos.estado
     )
+
+
+def _verificar_token_google(id_token: str) -> dict[str, Any]:
+    """Verifica el id_token ante Google OAuth 2.0 tokeninfo y valida email_verified y aud."""
+    token_limpio = str(id_token or "").strip()
+    if len(token_limpio) < 20:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="El token de Google no es válido.",
+        )
+
+    url = f"{GOOGLE_TOKENINFO_URL}?{urlencode({'id_token': token_limpio})}"
+    req = Request(url, headers={"Accept": "application/json"}, method="GET")
+
+    try:
+        with urlopen(req, timeout=GOOGLE_TIMEOUT_SEC) as resp:
+            cuerpo = resp.read().decode("utf-8", errors="replace")
+            payload = json.loads(cuerpo)
+    except HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="El token de Google es inválido o ha expirado.",
+        ) from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo verificar la cuenta con Google. Inténtalo nuevamente.",
+        ) from exc
+    except json.JSONDecodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Respuesta inválida al verificar el token de Google.",
+        ) from exc
+
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="El token de Google no es válido.",
+        )
+
+    email_verificado = payload.get("email_verified")
+    es_verificado = (
+        email_verificado is True
+        or str(email_verificado or "").strip().lower() == "true"
+    )
+    if not es_verificado:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="El correo electrónico de Google no está verificado.",
+        )
+
+    correo = str(payload.get("email") or "").strip().lower()
+    if not correo or "@" not in correo:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="El token de Google no incluye un correo electrónico válido.",
+        )
+
+    google_client_id = (os.getenv("GOOGLE_CLIENT_ID") or "").strip()
+    if google_client_id:
+        clientes_permitidos = {
+            c.strip() for c in google_client_id.split(",") if c.strip()
+        }
+        aud = str(payload.get("aud") or "").strip()
+        if aud not in clientes_permitidos:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="El token de Google no corresponde a esta aplicación.",
+            )
+
+    return payload
+
+
+def autenticar_con_google(db: Session, id_token: str) -> Usuario:
+    """
+    Autentica o registra un usuario utilizando Google OAuth 2.0 (id_token).
+    - Si ya existe en RDS, valida que su estado sea ACTIVO y lo retorna.
+    - Si no existe, lo registra automáticamente como PASAJERO (id_rol=1) con estado ACTIVO.
+    """
+    payload = _verificar_token_google(id_token)
+    correo = str(payload["email"]).strip().lower()
+
+    existente = usuario_repository.obtener_por_correo(db, correo)
+    if existente:
+        if existente.estado != "ACTIVO":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"La cuenta del usuario se encuentra en estado {existente.estado}.",
+            )
+        return existente
+
+    nombre_crudo = (
+        str(payload.get("name") or "").strip()
+        or str(payload.get("given_name") or "").strip()
+        or correo.split("@")[0]
+    )
+    nombre_limpio = (nombre_crudo[:100]).strip()
+    if len(nombre_limpio) < 2:
+        nombre_limpio = "Usuario UniX"
+
+    clave_aleatoria = secrets.token_urlsafe(24)
+    contrasena_hash = _encriptar_contrasena(clave_aleatoria)
+    datos_nuevo = UsuarioCrear(
+        nombre=nombre_limpio,
+        correo=correo,
+        contrasena=clave_aleatoria,
+        telefono=None,
+        fecha_nacimiento=None,
+        id_rol=1,
+    )
+    return usuario_repository.crear_usuario(db, datos_nuevo, contrasena_hash)
+
+
+def solicitar_recuperacion_contrasena(db: Session, correo: str) -> dict[str, Any]:
+    """
+    Genera un código de 6 dígitos con vigencia de 15 minutos en memoria y lo envía
+    al correo del usuario registrado mediante Brevo.
+    """
+    correo_norm = str(correo or "").strip().lower()
+    usuario = usuario_repository.obtener_por_correo(db, correo_norm)
+    if not usuario:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No existe ninguna cuenta registrada con ese correo electrónico.",
+        )
+
+    if usuario.estado != "ACTIVO":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"La cuenta del usuario se encuentra en estado {usuario.estado}.",
+        )
+
+    codigo = f"{secrets.randbelow(1000000):06d}"
+    _CODIGOS_RECUPERACION[correo_norm] = {
+        "codigo": codigo,
+        "expira_en": time.time() + RECUPERACION_TTL_SEG,
+        "intentos": 0,
+        "id_usuario": usuario.id_usuario,
+    }
+
+    try:
+        email_service.enviar_codigo_recuperacion(
+            usuario.correo, usuario.nombre, codigo
+        )
+    except email_service.EmailServiceError as exc:
+        _CODIGOS_RECUPERACION.pop(correo_norm, None)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
+    return {
+        "ok": True,
+        "mensaje": "Te enviamos un código de 6 dígitos a tu correo electrónico.",
+    }
+
+
+def confirmar_recuperacion_contrasena(
+    db: Session, correo: str, codigo: str, nueva_contrasena: str
+) -> dict[str, Any]:
+    """
+    Valida el código de recuperación (vigencia 15 min, máximo 5 intentos fallidos)
+    y actualiza la contraseña en PostgreSQL usando SHA-256.
+    """
+    correo_norm = str(correo or "").strip().lower()
+    codigo_norm = str(codigo or "").strip()
+
+    registro = _CODIGOS_RECUPERACION.get(correo_norm)
+    if not registro:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No existe una solicitud de recuperación activa para este correo. Solicita un nuevo código.",
+        )
+
+    if time.time() > float(registro["expira_en"]):
+        _CODIGOS_RECUPERACION.pop(correo_norm, None)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El código de recuperación ha expirado. Solicita uno nuevo.",
+        )
+
+    intentos = int(registro.get("intentos", 0))
+    if intentos >= RECUPERACION_MAX_INTENTOS:
+        _CODIGOS_RECUPERACION.pop(correo_norm, None)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Superaste el máximo de intentos permitidos. Solicita un nuevo código.",
+        )
+
+    if not secrets.compare_digest(codigo_norm, str(registro["codigo"])):
+        intentos += 1
+        registro["intentos"] = intentos
+        if intentos >= RECUPERACION_MAX_INTENTOS:
+            _CODIGOS_RECUPERACION.pop(correo_norm, None)
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Superaste el máximo de intentos permitidos. Solicita un nuevo código.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El código de verificación es incorrecto.",
+        )
+
+    if not nueva_contrasena or len(nueva_contrasena) < 6:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La nueva contraseña debe tener al menos 6 caracteres.",
+        )
+
+    usuario = usuario_repository.obtener_por_correo(db, correo_norm)
+    if not usuario:
+        _CODIGOS_RECUPERACION.pop(correo_norm, None)
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No existe ninguna cuenta registrada con ese correo electrónico.",
+        )
+
+    if usuario.estado != "ACTIVO":
+        _CODIGOS_RECUPERACION.pop(correo_norm, None)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"La cuenta del usuario se encuentra en estado {usuario.estado}.",
+        )
+
+    nuevo_hash = _encriptar_contrasena(nueva_contrasena)
+    usuario_repository.actualizar_contrasena_usuario(
+        db, usuario.id_usuario, nuevo_hash
+    )
+    _CODIGOS_RECUPERACION.pop(correo_norm, None)
+
+    return {
+        "ok": True,
+        "mensaje": "Contraseña actualizada correctamente. Ya puedes iniciar sesión.",
+    }

@@ -62,6 +62,26 @@ class UsuarioEstadoActualizar(BaseModel):
     )
 
 
+class GoogleAuthSolicitud(BaseModel):
+    """Esquema de entrada para autenticar o registrar un usuario con Google OAuth 2.0."""
+
+    id_token: str = Field(..., min_length=20)
+
+
+class RecuperacionSolicitar(BaseModel):
+    """Esquema de entrada para solicitar un código de recuperación por correo."""
+
+    correo: str = Field(..., min_length=5, max_length=150)
+
+
+class RecuperacionConfirmar(BaseModel):
+    """Esquema de entrada para confirmar el código de recuperación y actualizar la contraseña."""
+
+    correo: str = Field(..., min_length=5, max_length=150)
+    codigo: str = Field(..., min_length=6, max_length=6)
+    nueva_contrasena: str = Field(..., min_length=6, max_length=100)
+
+
 class UsuarioRespuesta(UsuarioBase):
     """Esquema de salida con los datos públicos del usuario (sin contraseña)."""
 

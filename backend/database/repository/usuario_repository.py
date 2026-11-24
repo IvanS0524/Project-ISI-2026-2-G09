@@ -68,3 +68,16 @@ def actualizar_estado_usuario(
     db.commit()
     db.refresh(usuario_db)
     return usuario_db
+
+
+def actualizar_contrasena_usuario(
+    db: Session, id_usuario: int, contrasena_hash: str
+) -> Optional[Usuario]:
+    """Actualiza el hash de la contraseña de un usuario existente en PostgreSQL."""
+    usuario_db = obtener_por_id(db, id_usuario)
+    if not usuario_db:
+        return None
+    usuario_db.contrasena = contrasena_hash
+    db.commit()
+    db.refresh(usuario_db)
+    return usuario_db
