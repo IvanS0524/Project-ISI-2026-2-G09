@@ -1,6 +1,6 @@
 # UniX Driver — Backend API & Arquitectura de Servicios
 
-Backend del sistema **UniX Driver**, una plataforma de movilidad urbana para Cartagena de Indias que centraliza y compara en tiempo real ofertas de transporte de **Uber**, **DiDi** e **inDrive**, gestionando el ciclo de vida completo desde la búsqueda georreferenciada de barrios hasta la solicitud del viaje y la liquidación automática de comisiones.
+Backend del sistema **UniX Driver**, plataforma de movilidad urbana para **Cartagena de Indias** que centraliza y compara ofertas de transporte de **Uber**, **DiDi** e **inDrive** mediante **proveedores simulados** (sin integraciones comerciales directas con sus APIs privadas), gestionando el ciclo de vida completo desde la búsqueda georreferenciada hasta la solicitud del viaje y la liquidación automática de comisiones.
 
 ---
 
@@ -10,13 +10,15 @@ El backend sigue una **Arquitectura en Capas (Layered Architecture)** con separa
 
 ```mermaid
 flowchart LR
-    Client["Clientes (Web / Mobile APK)"] --> Router["Capa de Presentación (routes/)"]
+    Client["Clientes (Mobile APK / Web)"] --> Router["Capa de Presentación (routes/)"]
     Router <--> Schema["Contratos DTO (schemas/)"]
     Router --> Service["Capa de Dominio y Negocio (services/)"]
     Service --> Repo["Capa de Persistencia (database/repository/)"]
-    Service --> S3["Integración Cloud (AWS S3 / JSON Local)"]
+    Service --> S3["Amazon S3 / JSON Local\n(212 Barrios)"]
+    Service --> Geo["Gemini API + Nominatim (OSM)\n(Resolución de Lugares)"]
+    Service --> AuthMail["Google OAuth 2.0 & Brevo"]
     Repo --> ORM["Modelos ORM (models/)"]
-    ORM --> DB[("PostgreSQL 16 / AWS RDS")]
+    ORM --> DB[("PostgreSQL 16 / AWS RDS\n10 Tablas 3FN")]
 ```
 
 ### Responsabilidades por Capa
@@ -24,11 +26,11 @@ flowchart LR
 | Capa | Directorio | Responsabilidad Principal |
 | :--- | :--- | :--- |
 | **Presentación (Controladores HTTP)** | `backend/routes/` | Definición de endpoints REST, códigos de estado HTTP, inyección de sesión (`Depends(get_db)`) y serialización de respuestas. |
-| **Contratos y Validación (DTOs)** | `backend/schemas/` | Validación de entrada/salida con **Pydantic v2** (`ConfigDict(from_attributes=True)`), restricciones de dominio y tipado estricto. |
-| **Lógica de Negocio (Servicios)** | `backend/services/` | Reglas de negocio, algoritmo de búsqueda binaria $O(\log n)$, cálculo geodésico de Haversine, ranking multicriterio de ofertas, máquina de estados del viaje y liquidación de comisiones. |
+| **Contratos y Validación (DTOs)** | `backend/schemas/` | Validación de entrada/salida con **Pydantic v2** (`ConfigDict(from_attributes=True)`), coordenadas opcionales, restricciones de dominio y `@computed_field`. |
+| **Lógica de Negocio (Servicios)** | `backend/services/` | Reglas de negocio, búsqueda binaria $O(\log n)$, cálculo geodésico Haversine (`1.30x`), resolución híbrida de lugares, ranking multicriterio, máquina de estados, limpieza de viajes huérfanos, autenticación Google OAuth 2.0, envío de correos Brevo y liquidación de comisiones. |
 | **Acceso a Datos (Repositorios)** | `backend/database/repository/` | Consultas transaccionales a PostgreSQL mediante SQLAlchemy 2.0 (`select`, `joinedload`, `flush`, `commit`), aislando el SQL de la lógica de negocio. |
-| **Modelos de Dominio (ORM)** | `backend/models/` | Mapeo Objeto-Relacional de las 11 entidades del esquema relacional con integridad referencial. |
-| **Infraestructura de Datos** | `backend/database/` | Pool de conexiones SQLAlchemy (`pool_pre_ping`), soporte dual para contraseña estándar o **AWS RDS IAM Authentication Token** con SSL. |
+| **Modelos de Dominio (ORM)** | `backend/models/` | Mapeo Objeto-Relacional de las **10 entidades** del esquema relacional con integridad referencial. |
+| **Infraestructura de Datos** | `backend/database/` | Pool de conexiones SQLAlchemy (`pool_pre_ping`), soporte dual para contraseña estándar (`DATABASE_URL`) o **AWS RDS IAM Authentication Token** con SSL (`USE_RDS_IAM=true`). |
 
 ---
 
@@ -36,36 +38,38 @@ flowchart LR
 
 ```text
 backend/
-├── main.py                          # Punto de entrada FastAPI, CORS, healthcheck (/health) y registro de routers
-├── Dockerfile                       # Imagen ligera basada en python:3.11-slim para despliegue en contenedores
-├── requirements.txt                 # Dependencias fijadas del servidor y suite de pruebas
-├── .env.example                     # Plantilla de variables de entorno (Local, Docker, AWS RDS & S3)
+├── main.py                          # Punto de entrada FastAPI, CORS, ruta raíz (/) y registro de routers
+├── Dockerfile                       # Imagen basada en python:3.11-slim para despliegue en contenedores
+├── requirements.txt                 # Dependencias del servidor y suite de pruebas
+├── .env.example                     # Plantilla de variables de entorno (Local, Docker, AWS, Gemini, OAuth, Brevo)
 ├── data/
 │   └── barrios_cartagena.json       # Catálogo oficial de respaldo con los 212 barrios de Cartagena y sus centroides (X, Y)
 ├── database/
 │   ├── base.py                      # Clase DeclarativeBase de SQLAlchemy 2.0
-│   ├── conexion.py                  # Motor PostgreSQL, generador de sesión get_db() y soporte IAM RDS / SSL
+│   ├── conexion.py                  # Motor PostgreSQL, get_db() y soporte AWS RDS IAM / SSL
 │   ├── README.md                    # Documentación de inicialización de base de datos
 │   └── repository/                  # Patrón Repository (acceso a datos desacoplado)
 │       ├── usuario_repository.py
 │       ├── busqueda_repository.py
 │       ├── viaje_repository.py
 │       └── comision_repository.py
-├── models/                          # Modelos ORM SQLAlchemy 2.0
-│   ├── usuario.py                   # Usuario, Pasajero, Administrador (Herencia/Especialización 1:1)
-│   ├── busqueda.py                  # Busqueda, Oferta, Plataforma, Conductor, Vehiculo
-│   ├── viaje.py                     # Viaje (vinculado 1:1 con Oferta y N:1 con Pasajero)
+├── models/                          # Modelos ORM SQLAlchemy 2.0 (10 entidades en 3FN)
+│   ├── usuario.py                   # Rol, Usuario
+│   ├── busqueda.py                  # Plataforma, Conductor, Vehiculo, Busqueda, Oferta
+│   ├── viaje.py                     # Viaje (vinculado 1:1 con Oferta)
 │   └── comision.py                  # ConfiguracionComision, Comision
 ├── schemas/                         # Esquemas Pydantic v2 (Request / Response DTOs)
 │   ├── usuario.py
 │   ├── busqueda.py
 │   ├── viaje.py
 │   └── comision.py
-├── services/                        # Lógica de negocio y algoritmos centrales
-│   ├── usuario_service.py           # Registro transaccional, autenticación y gestión de cuentas
-│   ├── busqueda_service.py          # Búsqueda binaria, Haversine, cotización multi-app y ranking multicriterio
-│   ├── viaje_service.py             # Solicitud de viaje, máquina de estados y disparo automático de comisiones
-│   ├── comision_service.py          # Gestión de reglas de comisión y cálculo dinámico sin redundancia
+├── services/                        # Lógica de negocio y servicios externos
+│   ├── usuario_service.py           # Registro, login, Google OAuth 2.0, recuperación y gestión administrativa
+│   ├── email_service.py             # Envío de códigos de 6 dígitos vía API REST de Brevo
+│   ├── busqueda_service.py          # Búsqueda binaria O(log n), Haversine, cotización multi-app y ranking multicriterio
+│   ├── lugar_ia_service.py          # Resolución híbrida de lugares (Gemini API + Nominatim OSM + S3)
+│   ├── viaje_service.py             # Solicitud, máquina de estados, limpieza de huérfanos y disparo de comisiones
+│   ├── comision_service.py          # Gestión de reglas de comisión, historial y cálculo dinámico sin redundancia
 │   └── s3_service.py                # Descarga del catálogo de barrios desde Amazon S3 con fallback local
 └── routes/                          # Endpoints REST agrupados por dominio
     ├── usuario_routes.py
@@ -79,26 +83,38 @@ backend/
 ## 3. Algoritmos y Reglas de Negocio Clave
 
 ### 3.1. Catálogo Híbrido (Amazon S3 + Fallback Local) y Búsqueda Binaria $O(\log n)$
-- Al iniciar la consulta de barrios (`busqueda_service.py`), el backend intenta descargar `barrios_cartagena.json` desde el bucket configurado en **Amazon S3** (`s3_service.py`) y lo almacena en caché en memoria (`@lru_cache`). Si no hay conectividad o credenciales AWS, conmuta de forma transparente al archivo local `backend/data/barrios_cartagena.json`.
-- Los **212 barrios oficiales de Cartagena** se normalizan (sin tildes, en mayúsculas) y se pre-ordenan alfabéticamente en memoria para resolver la localización de coordenadas mediante **búsqueda binaria pura (`_busqueda_binaria_exacta`)** en complejidad $O(\log n)$, con respaldo por coincidencia parcial para entradas abreviadas del usuario.
+- Al iniciar la consulta de barrios (`busqueda_service.py`), el backend descarga `barrios_cartagena.json` desde **Amazon S3** (`s3_service.py`) y lo mantiene en caché (`@lru_cache`). Si no hay conectividad o credenciales AWS, conmuta automáticamente al respaldo local `backend/data/barrios_cartagena.json`.
+- Los **212 barrios oficiales de Cartagena** se normalizan (sin tildes, en mayúsculas) y se pre-ordenan alfabéticamente en memoria para localizar coordenadas mediante **búsqueda binaria pura (`buscar_barrio_binaria`)** en complejidad $O(\log n)$, con respaldo por coincidencia parcial.
 
-### 3.2. Cálculo Geodésico de Haversine con Factor Vial Urbano
-- A partir de las coordenadas $(\text{latitud } Y, \text{longitud } X)$ de los centroides de los barrios de origen y destino, se calcula la distancia ortodrómica con la fórmula de **Haversine** ($R = 6371.0\text{ km}$) y se aplica un **factor de corrección vial urbano de `1.30x`** propio de la trazabilidad geográfica de Cartagena (puentes, cuerpos de agua y desvíos viales).
+### 3.2. Resolución Híbrida de Lugares (`lugar_ia_service.py`)
+- El endpoint `GET /busquedas/resolver-lugar?q=...` interpreta sitios turísticos, hoteles, comercios o direcciones dentro de Cartagena de Indias mediante una cascada de tres pasos:
+  1. **Interpretación semántica opcional con Gemini API** (si `GEMINI_API_KEY` está configurada), corrigiendo errores ortográficos e identificando nombre oficial, consulta optimizada y barrio probable.
+  2. **Geocodificación real en OpenStreetMap (Nominatim)** acotada estrictamente a la caja geográfica de Cartagena ($\text{lat } 10.25\text{–}10.60$, $\text{lon } -75.65\text{ a }-75.35$), asociando el barrio oficial más cercano mediante `encontrar_barrio_mas_cercano`.
+  3. **Respaldo con catálogo S3:** si Nominatim no devuelve coincidencias, resuelve las coordenadas oficiales del barrio probable desde el catálogo S3.
+- Incorpora caché LRU en memoria de hasta `256` consultas normalizadas.
 
-### 3.3. Cotización en Plataformas y Ranking Multicriterio
-- Se cotiza simultáneamente sobre las tres plataformas soportadas en el proyecto (**Uber**, **DiDi** e **inDrive**) verificando que se encuentren en estado `ACTIVO`.
-- Las ofertas se ordenan automáticamente mediante una función de costo multicriterio (`_calcular_puntaje_recomendacion`):
-  $$\text{Puntaje} = \left(\frac{\text{Precio COP}}{1000} \times 0.65\right) + (\text{Tiempo min} \times 0.35)$$
-  Donde el menor puntaje encabeza la lista de recomendaciones (ponderando **65% economía** y **35% rapidez de llegada**).
+### 3.3. Cálculo Geodésico de Haversine y Cotización por Coordenadas Exactas
+- En `POST /busquedas/`, el esquema `BusquedaCrear` admite opcionalmente `origen_lat`, `origen_lon`, `destino_lat` y `destino_lon` manteniendo **retrocompatibilidad completa** con peticiones basadas únicamente en nombres de barrios.
+- A partir de las coordenadas $(\text{latitud}, \text{longitud})$ exactas o de los centroides de los barrios resueltos, `calcular_distancia_haversine_km` calcula la distancia ortodrómica ($R = 6371.0\text{ km}$), aplica un **factor de corrección vial urbano de `1.30x`** (mínimo `1.5 km`, o `1.80 km` dentro del mismo barrio) y genera ofertas sobre las tres plataformas simuladas activas (**Uber**, **DiDi** e **inDrive**).
 
-### 3.4. Máquina de Estados del Viaje y Liquidación de Comisiones
-- **Solicitud de Viaje (`POST /viajes/solicitar`)**: Valida que la oferta esté disponible, crea el registro en `viaje` con estado `SOLICITADO` y actualiza el estado de la oferta a `SELECCIONADA`.
-- **Transiciones Controladas (`PATCH /viajes/{id_viaje}/estado`)**: Se valida estrictamente el grafo de estados permitido:
+### 3.4. Ranking Multicriterio de Ofertas
+- Las ofertas devueltas por `POST /busquedas/` y `GET /busquedas/{id_busqueda}` se ordenan automáticamente mediante `_calcular_puntaje_recomendacion`, ponderando **50% precio estimado (COP)**, **30% tiempo estimado (min)** y **20% calificación del conductor**:
+  $$\text{Puntaje} = (\text{Precio} \times 0.50) + (\text{Tiempo} \times 350.0 \times 0.30) - (\text{Calificación} \times 1200.0 \times 0.20)$$
+  Donde el menor puntaje encabeza la lista como opción recomendada.
+
+### 3.5. Autenticación con Google OAuth 2.0 y Recuperación por Correo (Brevo)
+- `POST /usuarios/auth/google` verifica el `id_token` emitido por Google contra el `GOOGLE_CLIENT_ID` configurado y autentica o registra automáticamente al pasajero en PostgreSQL.
+- `POST /usuarios/recuperar/solicitar` y `POST /usuarios/recuperar/confirmar` generan códigos temporales de 6 dígitos (vigencia de 15 minutos) enviados vía **Brevo** (`email_service.py`), sin modificar el esquema SQL de PostgreSQL.
+
+### 3.6. Máquina de Estados, Limpieza de Huérfanos y Liquidación de Comisiones
+- **Solicitud de Viaje (`POST /viajes/solicitar`)**: Valida que la oferta esté disponible, crea el viaje en estado `SOLICITADO` y marca la oferta como `SELECCIONADA`.
+- **Limpieza Automática de Viajes Huérfanos en `SOLICITADO`**: Al consultar el historial de un pasajero (`GET /viajes/usuario/{id_usuario}`), `limpiar_viajes_solicitados_huerfanos` detecta viajes que permanecieron en `SOLICITADO` más de `TIMEOUT_VIAJE_SOLICITADO_MIN = 5` minutos y los marca automáticamente como `CANCELADO` con `precio_final = 0.00`.
+- **Transiciones Controladas (`PATCH /viajes/{id_viaje}/estado`)**:
   - `SOLICITADO` → `ACEPTADO` | `EN_CURSO` | `COMPLETADO` | `CANCELADO`
   - `ACEPTADO` → `EN_CURSO` | `COMPLETADO` | `CANCELADO`
   - `EN_CURSO` → `COMPLETADO` | `CANCELADO`
-  - `COMPLETADO` y `CANCELADO` son estados terminales inmutables (cualquier intento de reversión retorna `409 Conflict`).
-- **Liquidación Automática de Comisión**: Cuando un viaje pasa a `COMPLETADO`, se genera de forma idempotente su registro en `comision` vinculando la regla `ACTIVA` de `configuracion_comision`. Siguiendo la Tercera Forma Normal (3FN), el monto monetario no se almacena de forma redundante en base de datos, sino que se expone dinámicamente mediante `@computed_field` (`monto_calculado`) en `ComisionRespuesta` a partir de `viaje.precio_final` y `porcentaje_aplicado`.
+  - `COMPLETADO` y `CANCELADO` son estados terminales inmutables (`409 Conflict` ante cualquier intento de transición posterior).
+- **Liquidación Automática de Comisión (3FN)**: Cuando un viaje pasa a `COMPLETADO`, se crea de forma idempotente su registro en `comision` vinculado a la regla `ACTIVA` de `configuracion_comision`. El monto monetario se calcula dinámicamente en `ComisionRespuesta` mediante `@computed_field` (`monto_calculado`), evitando redundancia en base de datos.
 
 ---
 
@@ -106,47 +122,66 @@ backend/
 
 | Módulo | Método | Ruta | Caso de Uso / Descripción |
 | :--- | :---: | :--- | :--- |
-| **Sistema** | `GET` | `/` | Metadatos del servicio y enlaces a documentación interactiva. |
-| **Sistema** | `GET` | `/health` | Verificación de estado del servidor (Healthcheck). |
+| **Sistema** | `GET` | `/` | Estado operativo del servicio, ciudad y enlace a `/docs`. |
+| **Usuarios** | `GET` | `/usuarios/` | **Administrador** — Listar todos los usuarios registrados (filtros opcionales `?id_rol=` y `?estado=`). |
 | **Usuarios** | `POST` | `/usuarios/registro` | **DSS01P** — Registrar nuevo usuario (`PASAJERO` o `ADMINISTRADOR`). |
 | **Usuarios** | `POST` | `/usuarios/login` | **DSS02P** — Autenticar credenciales y obtener perfil de sesión. |
+| **Usuarios** | `POST` | `/usuarios/auth/google` | Autenticar o registrar pasajero verificando `id_token` de Google OAuth 2.0. |
+| **Usuarios** | `POST` | `/usuarios/recuperar/solicitar` | Generar código de 6 dígitos (15 min) y enviarlo vía Brevo. |
+| **Usuarios** | `POST` | `/usuarios/recuperar/confirmar` | Validar código de 6 dígitos y actualizar contraseña en PostgreSQL. |
 | **Usuarios** | `GET` | `/usuarios/{id_usuario}` | **DSS03P** — Consultar perfil de un usuario por ID. |
-| **Usuarios** | `PUT` | `/usuarios/{id_usuario}` | **DSS03P** — Actualizar datos básicos del perfil de usuario. |
-| **Búsquedas** | `GET` | `/busquedas/barrios` | Listar o autocompletar (`?q=`) los 212 barrios oficiales de Cartagena. |
-| **Búsquedas** | `POST` | `/busquedas/` | **DSS04P** — Ejecutar búsqueda unificada y cotizar en Uber, DiDi e inDrive. |
+| **Usuarios** | `PUT` | `/usuarios/{id_usuario}` | **DSS03P** — Actualizar nombre, teléfono o fecha de nacimiento. |
+| **Usuarios** | `PATCH` | `/usuarios/{id_usuario}/estado` | **Administrador** — Cambiar estado de cuenta (`ACTIVO`, `INACTIVO`, `SUSPENDIDO`). |
+| **Búsquedas** | `GET` | `/busquedas/barrios` | Listar o autocompletar (`?q=`) los 212 barrios oficiales de Cartagena (S3 / JSON local). |
+| **Búsquedas** | `GET` | `/busquedas/resolver-lugar` | Resolver lugares y direcciones en Cartagena (`?q=`) usando Gemini API + Nominatim + S3. |
+| **Búsquedas** | `POST` | `/busquedas/` | **DSS04P** — Ejecutar búsqueda unificada (por barrios o coordenadas exactas) en proveedores simulados Uber, DiDi e inDrive. |
 | **Búsquedas** | `GET` | `/busquedas/{id_busqueda}` | Consultar una búsqueda y sus ofertas ordenadas por recomendación. |
-| **Viajes** | `POST` | `/viajes/solicitar` | **DSS05P** — Solicitar un viaje seleccionando una oferta disponible. |
-| **Viajes** | `GET` | `/viajes/usuario/{id_usuario}` | **DSS06P** — Consultar historial de viajes de un pasajero. |
+| **Viajes** | `GET` | `/viajes/` | **Administrador** — Listar todos los viajes del sistema (filtro opcional `?estado=`). |
+| **Viajes** | `POST` | `/viajes/solicitar` | **DSS05P** — Solicitar viaje seleccionando una oferta disponible (`SOLICITADO`). |
+| **Viajes** | `GET` | `/viajes/usuario/{id_usuario}` | **DSS06P** — Consultar historial del pasajero (ejecuta limpieza automática de huérfanos en `SOLICITADO`). |
 | **Viajes** | `GET` | `/viajes/{id_viaje}` | Consultar detalle y estado actual de un viaje. |
-| **Viajes** | `PATCH` | `/viajes/{id_viaje}/estado` | Actualizar estado del viaje (genera comisión automáticamente al pasar a `COMPLETADO`). |
+| **Viajes** | `PATCH` | `/viajes/{id_viaje}/estado` | Actualizar estado del viaje (genera comisión automática al pasar a `COMPLETADO`). |
 | **Comisiones** | `GET` | `/comisiones/configuracion/activa` | Consultar la regla de porcentaje de comisión vigente (`ACTIVA`). |
+| **Comisiones** | `GET` | `/comisiones/configuracion/historial` | **Administrador** — Consultar historial completo de configuraciones de comisión. |
 | **Comisiones** | `POST` | `/comisiones/configuracion` | **DSS01A** — Crear nueva regla de comisión (desactiva la anterior si entra `ACTIVA`). |
 | **Comisiones** | `GET` | `/comisiones/` | **DSS02A** — Listar comisiones generadas con cálculo dinámico de `monto_calculado`. |
 
 ---
 
-## 5. Variables de Entorno (`backend/.env`)
+## 5. Variables de Entorno (`backend/.env.example`)
 
-Copie el archivo `backend/.env.example` como `backend/.env`. El motor soporta tres escenarios: **PostgreSQL Local**, **Contenedor Docker** o **Amazon RDS PostgreSQL (con o sin IAM Token)**:
+Copie `backend/.env.example` como `backend/.env` y complete las credenciales según su entorno (**PostgreSQL Local**, **Docker** o **Amazon RDS + S3**). Nunca suba el archivo `.env` real al repositorio:
 
-# URL de conexión estándar (PostgreSQL Local / Docker / AWS RDS con contraseña)
-DATABASE_URL=postgresql+psycopg2://postgres:tu_password_aqui@localhost:5432/unixdriver
+```env
+# Opción 1: Conexión tradicional con URL directa (Local / Docker / RDS con contraseña)
+DATABASE_URL=postgresql+psycopg://postgres:<TU_PASSWORD>@localhost:5432/unixdriver
 
-# Parámetros individuales y opciones para AWS RDS IAM Authentication
+# Opción 2: Conexión a Amazon RDS PostgreSQL con Autenticación Token IAM
 USE_RDS_IAM=false
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=unixdriver
-DB_USER=postgres
-DB_PASSWORD=tu_password_aqui
-DB_SSL_MODE=prefer
-AWS_REGION=us-east-2
+RDS_HOST=<tu_instancia>.xxxx.us-east-2.rds.amazonaws.com
+RDS_PORT=5432
+RDS_DB=postgres
+RDS_USER=postgres
 
-# Integración con Amazon S3 para catálogo de barrios (fallback automático a JSON local si se omite)
-AWS_ACCESS_KEY_ID=
-AWS_SECRET_ACCESS_KEY=
+# Configuración de Amazon S3 (Catálogo de 212 barrios de Cartagena; fallback local si se omite)
+AWS_ACCESS_KEY_ID=<tu_access_key_id>
+AWS_SECRET_ACCESS_KEY=<tu_secret_access_key>
+AWS_REGION=us-east-2
 S3_BUCKET_NAME=unixdriver-data-cartagenabarrios-2026
 S3_BARRIOS_KEY=barrios_cartagena.json
+
+# API de Gemini para resolución inteligente de lugares en Cartagena (opcional; usa Nominatim + S3 como fallback)
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-flash-lite-latest
+
+# Google OAuth 2.0 (verificación de id_token)
+GOOGLE_CLIENT_ID=
+
+# Brevo (correo transaccional para códigos de recuperación de contraseña)
+BREVO_API_KEY=
+BREVO_SENDER_EMAIL=
+BREVO_SENDER_NAME=UniX Driver
+```
 
 ---
 
@@ -154,7 +189,7 @@ S3_BARRIOS_KEY=barrios_cartagena.json
 
 ### Opción 1: Ejecución con Docker Compose (Recomendada)
 
-Inicia automáticamente **PostgreSQL 16** (ejecutando `database/schema.sql` y `database/seed.sql`), el **Backend FastAPI** en el puerto `8000` y el **Frontend Web** en el puerto `3000`.
+Inicia **PostgreSQL 16** (aplicando `database/schema.sql` y `database/seed.sql`), el **Backend FastAPI** en el puerto `8000` y el **Frontend Web** en el puerto `3000`:
 
 ```powershell
 # Desde la raíz del repositorio: construir e iniciar contenedores en segundo plano
@@ -169,11 +204,11 @@ docker compose down
 
 - **Swagger UI (Interactivo)**: `http://localhost:8000/docs`
 - **ReDoc**: `http://localhost:8000/redoc`
-- **Healthcheck**: `http://localhost:8000/health`
+- **Verificación de estado**: `http://localhost:8000/`
 
 ### Opción 2: Ejecución en Entorno Local (Sin Docker)
 
-Requisitos: **Python 3.11+** y **PostgreSQL 15+** en ejecución con los scripts `database/schema.sql` y `database/seed.sql` aplicados.
+Requisitos: **Python 3.11+** y **PostgreSQL 15+** con `database/schema.sql` y `database/seed.sql` aplicados.
 
 ```powershell
 # 1. Crear y activar entorno virtual desde la raíz del repositorio
@@ -194,8 +229,8 @@ python -m uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000
 
 ## 7. Pruebas Automatizadas
 
-El proyecto cuenta con pruebas de integración y de ciclo de vida completo en la carpeta `tests/` utilizando `pytest` y `TestClient` de FastAPI sobre una base de datos aislada en memoria:
+La suite en `tests/test_backend_aws.py` valida la lógica de negocio y la integración opcional con AWS S3 y Amazon RDS mediante `pytest`:
 
 ```powershell
-python -m pytest tests/ -v
+python -m pytest -v
 ```
