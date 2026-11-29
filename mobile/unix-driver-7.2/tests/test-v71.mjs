@@ -139,22 +139,22 @@ const $ = id => d.getElementById(id);
 const calc = (km, v) => w.eval(`calcularTarifa(${JSON.stringify(km)}, ${JSON.stringify(v)})`);
 
 console.log('\n===== 1. TARIFAS =====');
-const tabla = [[1,10000,5000],[3,11000,5000],[4,14000,6300],[5,17000,7650],[6,20000,9000],[7,23000,10350],
-  [8,26000,11700],[9,29000,13050],[10,32000,14400]];
+const tabla = [[1,5500,2500],[2,6500,2900],[3,8000,3600],[4,9500,4300],[5,11000,5000],[6,12500,5600],[7,14000,6300],
+  [8,15500,7000],[9,17000,7700],[10,18500,8300]];
 for (const [km, ea, em] of tabla) {
   const a = calc(km,'carro'), m = calc(km,'moto');
   t(`km ${km}: auto ${ea} / moto ${em}`, a.precio === ea && m.precio === em, `${a.precio}/${m.precio}`);
 }
-t('recorrido 0,4 km auto = mínimo 10.000', calc(0.4,'carro').precio === 10000, String(calc(0.4,'carro').precio));
-t('recorrido 0,4 km moto = mínimo 5.000', calc(0.4,'moto').precio === 5000, String(calc(0.4,'moto').precio));
-t('recorrido 12 km (largo) auto 38.000', calc(12,'carro').precio === 38000, String(calc(12,'carro').precio));
-t('recorrido 12 km moto 17.100 (45%)', calc(12,'moto').precio === 17100, String(calc(12,'moto').precio));
+t('recorrido 0,4 km auto = mínimo realista 5.500 (< 10.000)', calc(0.4,'carro').precio === 5500, String(calc(0.4,'carro').precio));
+t('recorrido 0,4 km moto = mínimo realista 2.500 (< 5.000)', calc(0.4,'moto').precio === 2500, String(calc(0.4,'moto').precio));
+t('recorrido 12 km (largo) auto 21.500', calc(12,'carro').precio === 21500, String(calc(12,'carro').precio));
+t('recorrido 12 km moto 9.700 (45%)', calc(12,'moto').precio === 9700, String(calc(12,'moto').precio));
 let bajo = 0;
-for (let k = 0.1; k <= 60; k = +(k + 0.1).toFixed(1)) { if (calc(k,'carro').precio < 10000) bajo++; if (calc(k,'moto').precio < 5000) bajo++; }
+for (let k = 0.1; k <= 60; k = +(k + 0.1).toFixed(1)) { if (calc(k,'carro').precio < 5500) bajo++; if (calc(k,'moto').precio < 2500) bajo++; }
 t('0 de 1.200 recorridos bajo el mínimo', bajo === 0, 'violaciones=' + bajo);
-t('moto = round(auto × 0,45) en toda la tabla', tabla.every(([,ea,em]) => em === Math.max(5000, Math.round(ea*0.45))));
+t('moto = round_100(auto × 0,45) en toda la tabla', tabla.every(([,ea,em]) => em === Math.max(2500, Math.round((ea*0.45)/100)*100)));
 const p = w.eval('UNIX_CONFIG.tarifas.parametros');
-t('config: mínimos 10.000/5.000 y motoPct 0,45', p.minimo.carro === 10000 && p.minimo.moto === 5000 && p.motoPct === 0.45,
+t('config: mínimos 5.500/2.500 y motoPct 0,45', p.minimo.carro === 5500 && p.minimo.moto === 2500 && p.motoPct === 0.45,
   JSON.stringify({ minimo: p.minimo, motoPct: p.motoPct }));
 t('un solo punto de cálculo (calcularTarifa usado por estado/resumen/recibo)',
   /tarifaActual\(\)\.precio|tarifaActual\(\)/.test(fs.readFileSync(www + '/js/state.js','utf8')));
@@ -343,12 +343,39 @@ t('buscar conductor → pantalla de ofertas', $('screen2').classList.contains('a
 const ofertas = d.querySelectorAll('#offers .offer');
 t('ofertas generadas', ofertas.length === 3, 'n=' + ofertas.length);
 t('contenedor de ofertas visible', !$('offers').classList.contains('hidden'));
+const ofertasEstado = w.eval('tripActual().ofertas');
+const ordenMulticriterio = w.eval('FLOW.ordenarOfertasPorRecomendacion')([
+  { precio: 18000, etaMin: 6, rating: '4.9', nombre: 'A' },
+  { precio: 14000, etaMin: 3, rating: '4.8', nombre: 'B' },
+  { precio: 14000, etaMin: 5, rating: '4.8', nombre: 'C' }
+]);
+t('ordenarOfertasPorRecomendacion prioriza mejor puntaje y etiqueta RECOMENDADA en la primera tarjeta',
+  ofertas.length === 3 &&
+  ofertas[0].classList.contains('recommended') &&
+  /RECOMENDADA/.test(ofertas[0].textContent) &&
+  !/RECOMENDADA/.test(ofertas[1].textContent) &&
+  ofertasEstado[0].plataforma === 'DiDi' &&
+  ordenMulticriterio[0].nombre === 'B' && ordenMulticriterio[1].nombre === 'C');
 t('POST /busquedas/ envía coordenadas exactas de origen y destino',
   !!ultimoPayloadBusqueda &&
   typeof ultimoPayloadBusqueda.origen_lat === 'number' && typeof ultimoPayloadBusqueda.origen_lon === 'number' &&
   typeof ultimoPayloadBusqueda.destino_lat === 'number' && typeof ultimoPayloadBusqueda.destino_lon === 'number');
 w.eval("UI.goToScreen(1)"); await new Promise(r => setTimeout(r, 80));
 t('volver atrás desde ofertas funciona', $('screen1').classList.contains('active'));
+const fetchOriginal = w.fetch;
+w.fetch = async (url, opts) => {
+  if (String(url).endsWith('/busquedas/')) {
+    return { ok: true, status: 200, json: async () => ({ id_busqueda: 202, ofertas: [{ id_oferta: 601, precio_estimado: 6000, tiempo_estimado: 4, plataforma: { nombre: 'DiDi' }, conductor: { nombre: 'Luis', calificacion: 4.8 }, vehiculo: { marca: 'TVS', modelo: 'Raider', placa: 'CTG-222' } }] }) };
+  }
+  return fetchOriginal(url, opts);
+};
+w.eval("FLOW.seleccionarVehiculo('moto'); tripActual().estado = ESTADOS.BUSCANDO;");
+await w.eval('FLOW.mostrarOfertas()');
+const ofertaMotoCorta = w.eval('tripActual().ofertas[0]');
+t('mostrarOfertas aplica tarifa proporcional en moto para trayecto corto (< $5.000 y >= $2.500)',
+  !!ofertaMotoCorta && ofertaMotoCorta.precio === 2700, 'precio=' + (ofertaMotoCorta && ofertaMotoCorta.precio));
+w.fetch = fetchOriginal;
+w.eval('tripActual().estado = ESTADOS.INICIAL;');
 // Autocompletado híbrido automático (500ms debounce sin mención a IA)
 w.eval('PICKER.abrir()'); $('pickerInput').value = 'zapatos viejos xq9'; w.eval('PICKER.filtrar()');
 t('autocompletado híbrido muestra estado discreto "Buscando en Cartagena..." sin mencionar IA',
