@@ -37,6 +37,59 @@ function limpiarOrigenGPS() {
 }
 
 let COMISION_PCT = 0.10;
+let comisionSincronizadaDesdeNube = false;
+let promSyncComision = null;
+
+function formatoPorcentajeComision(pctDecimal) {
+  const num = (typeof pctDecimal === 'number' && isFinite(pctDecimal)) ? pctDecimal : COMISION_PCT;
+  return (num * 100).toFixed(2).replace(/\.?0+$/, '');
+}
+
+function actualizarComisionGlobal(porcentajePct) {
+  const pct = Number(porcentajePct);
+  if (!Number.isFinite(pct) || pct < 0 || pct > 100) return COMISION_PCT;
+  COMISION_PCT = Number((pct / 100).toFixed(6));
+  comisionSincronizadaDesdeNube = true;
+  if (typeof window !== 'undefined') {
+    window.COMISION_PCT = COMISION_PCT;
+  }
+  try {
+    const lbl = typeof document !== 'undefined' ? document.getElementById('commissionLabel') : null;
+    if (lbl) lbl.textContent = 'Comisión UniX Driver (' + formatoPorcentajeComision(COMISION_PCT) + '%)';
+  } catch (_) {}
+  return COMISION_PCT;
+}
+
+async function sincronizarComisionActivaDesdeNube(forzar = false) {
+  if (typeof window === 'undefined' || !window.apiService || typeof window.apiService.obtenerComisionActiva !== 'function') {
+    return COMISION_PCT;
+  }
+  if (!forzar && promSyncComision) return promSyncComision;
+  if (!forzar && comisionSincronizadaDesdeNube) return COMISION_PCT;
+
+  const tarea = (async () => {
+    try {
+      const cfg = await window.apiService.obtenerComisionActiva();
+      if (cfg && cfg.porcentaje != null) {
+        actualizarComisionGlobal(cfg.porcentaje);
+      }
+    } catch (_) {
+    } finally {
+      if (promSyncComision === tarea) promSyncComision = null;
+    }
+    return COMISION_PCT;
+  })();
+
+  promSyncComision = tarea;
+  return tarea;
+}
+
+if (typeof window !== 'undefined') {
+  window.COMISION_PCT = COMISION_PCT;
+  window.formatoPorcentajeComision = formatoPorcentajeComision;
+  window.actualizarComisionGlobal = actualizarComisionGlobal;
+  window.sincronizarComisionActivaDesdeNube = sincronizarComisionActivaDesdeNube;
+}
 const LS_HIST_LEGACY = 'unixdriver.historial.v2';
 const LS_HIST_PREFIX = 'unixdriver.historial.v3.';
 const LS_SANCIONES_PREFIX = 'unixdriver.sanciones.v1.';

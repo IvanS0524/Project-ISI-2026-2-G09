@@ -66,6 +66,9 @@ const AUTH_UI = (() => {
     UI.actualizarBadgeUsuario();
     UI.limpiarUIviaje();
     UI.goToScreen(1, true);
+    if (typeof sincronizarComisionActivaDesdeNube === 'function') {
+      sincronizarComisionActivaDesdeNube(true).catch(() => {});
+    }
     if (typeof ORIGEN_UI !== 'undefined' && typeof ORIGEN_UI.detectarUbicacionInicial === 'function') {
       ORIGEN_UI.detectarUbicacionInicial();
     }
@@ -430,7 +433,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   } catch (_) { }
 
-  // 4) Recuperar datos persistidos (primero sesión/cuentas, luego historial aislado del usuario)
+  // 4) Sincronizar tasa de comisión activa desde la nube y recuperar datos persistidos
+  try {
+    if (typeof sincronizarComisionActivaDesdeNube === 'function') {
+      await sincronizarComisionActivaDesdeNube(true);
+    }
+  } catch (_) { }
   try { await AUTH.hidratar(); } catch (_) { }
   try { await hidratarPersistencia(); } catch (_) { }
 

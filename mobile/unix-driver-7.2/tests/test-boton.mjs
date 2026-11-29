@@ -69,7 +69,7 @@ w.fetch = async (url, opts = {}) => {
       json: async () => ({
         id_busqueda: 301,
         ofertas: [
-          { id_oferta: 701, precio_estimado: 14000, tiempo_estimado: 4, plataforma: { nombre: 'Uber' }, conductor: { nombre: 'Carlos M.', calificacion: 4.9 }, vehiculo: { marca: 'TVS', modelo: 'Raider', placa: 'CTG-123', tipo: 'moto' } }
+          { id_oferta: 701, precio_estimado: 14000, tiempo_estimado: 15, plataforma: { nombre: 'Uber' }, conductor: { nombre: 'Carlos M.', calificacion: 4.9 }, vehiculo: { marca: 'TVS', modelo: 'Raider', placa: 'CTG-123', tipo: 'moto' } }
         ]
       })
     };
@@ -498,6 +498,76 @@ click($('btnBuscar')); await new Promise(r => setTimeout(r, 60));
 t('al alcanzar 3 strikes de No-Show bloquea nuevas solicitudes mostrando tiempo de sanción',
   $('screen1').classList.contains('active') && /suspendida temporalmente/i.test($('searchNotice').textContent));
 w.localStorage.removeItem('unixdriver.sanciones.v1.1');
+
+// 10) ETA realista (3-7 min), pie de historial, sincronización de comisión desde la nube (4.4%), perfil Admin y toast de recarga
+const pieHist = d.querySelector('#screen10 .footer');
+t('pie de Historial muestra "UniX Driver · Historial sincronizado con tu cuenta"',
+  !!pieHist && pieHist.textContent.trim() === 'UniX Driver · Historial sincronizado con tu cuenta');
+
+// Simular cambio de tasa activa en la nube a 4.4% y verificar Pasajero + Historial
+configComisionHist.unshift({
+  id_configuracion: 99,
+  porcentaje: 4.4,
+  fecha_inicio: '2026-11-28T00:00:00',
+  estado: 'ACTIVA',
+  id_administrador: 99
+});
+await w.eval('sincronizarComisionActivaDesdeNube(true)');
+t('sincronizarComisionActivaDesdeNube actualiza globalmente COMISION_PCT a 0.044 (4.4%)',
+  w.eval('COMISION_PCT') === 0.044);
+
+mockViajes[0].comision = null;
+await w.eval('UI.sincronizarHistorialDesdeAws(1)');
+const histComSync = JSON.parse(w.localStorage.getItem('unixdriver.historial.v3.1') || '[]');
+t('historial calcula comisión con tasa sincronizada (4.4% de $12.000 = $528) si backend no la envía explícita',
+  histComSync[0] && histComSync[0].comision === Math.round(12000 * 0.044));
+
+mockViajes[0].comision = { monto_calculado: 777, porcentaje_aplicado: 6.475 };
+await w.eval('UI.sincronizarHistorialDesdeAws(1)');
+const histComExplicita = JSON.parse(w.localStorage.getItem('unixdriver.historial.v3.1') || '[]');
+t('historial respeta comisión explícita del backend cuando viene en el JSON del viaje',
+  histComExplicita[0] && histComExplicita[0].comision === 777);
+delete mockViajes[0].comision;
+
+// Verificar ETA 3-7 min y cobrar/pagar con tasa 4.4% sincronizada
+w.eval('AUTH.cerrarSesion()'); await new Promise(r => setTimeout(r, 40));
+$('aEmail').value = 'luis@correo.com'; $('aPass').value = 'clave123'; click($('authBtn'));
+await new Promise(r => setTimeout(r, 200));
+w.eval('UI.goToScreen(1)'); await new Promise(r => setTimeout(r, 40));
+w.eval("PICKER.elegir('Bocagrande')"); await new Promise(r => setTimeout(r, 200));
+click($('btnBuscar')); await new Promise(r => setTimeout(r, 1100));
+const etaActual = w.eval('tripActual().ofertas && tripActual().ofertas[0] && tripActual().ofertas[0].etaMin');
+t('ETA de llegada del conductor acotado entre 3 y 7 min aunque backend devuelva 15 min',
+  typeof etaActual === 'number' && etaActual >= 3 && etaActual <= 7, 'etaMin=' + etaActual);
+click(d.querySelector('#offers .offer')); await new Promise(r => setTimeout(r, 120));
+click(d.querySelector('#screen3 .btn-solicitar-viaje')); await new Promise(r => setTimeout(r, 80));
+w.eval('FLOW.llegarConductor()'); await new Promise(r => setTimeout(r, 60));
+click(d.querySelector('#screen5 .btn-primary')); await new Promise(r => setTimeout(r, 60));
+w.eval('FLOW.finalizarViaje()'); await new Promise(r => setTimeout(r, 100));
+t('pantalla de cobro muestra Comisión UniX Driver (4.4%) calculada con tasa sincronizada',
+  $('commissionLabel').textContent === 'Comisión UniX Driver (4.4%)' &&
+  w.eval('tripActual().comision') === Math.round(w.eval('tripActual().tarifa') * 0.044));
+click($('payBtn')); await new Promise(r => setTimeout(r, 80));
+t('comprobante refleja Comisión UniX (4.4%) tras confirmar pago',
+  /Comisión UniX \(4\.4%\)/.test($('receiptBox').textContent));
+
+// Verificar Admin: botón Guardar cambios estilizado, animación recarga y toast
+w.eval('AUTH.cerrarSesion()'); await new Promise(r => setTimeout(r, 40));
+$('aEmail').value = 'jorge.herrera@unixdriver.com'; $('aPass').value = 'admin123'; click($('authBtn'));
+await new Promise(r => setTimeout(r, 250));
+const refreshPromise = w.eval('ADMIN.recargarDatos()');
+const girandoDuranteCarga = $('btnAdminRefresh').classList.contains('is-spinning') && $('btnAdminRefresh').disabled === true;
+await refreshPromise;
+const limpioTrasCarga = !$('btnAdminRefresh').classList.contains('is-spinning') && $('btnAdminRefresh').disabled === false;
+t('botón recarga Admin gira y se deshabilita durante petición y muestra toast "Datos actualizados"',
+  girandoDuranteCarga && limpioTrasCarga && !$('adminToast').classList.contains('hidden') && $('adminToast').textContent === 'Datos actualizados');
+
+const cssApp = fs.readFileSync(www + '/styles-app.css', 'utf8');
+t('styles-app.css incluye estilo primario perfil Admin, unixSpin, unixFadeSlide y micro-interacción :active',
+  $('btnGuardarPerfilAdmin').classList.contains('admin-btn-primary') &&
+  /#0B46C4/.test(cssApp) && /#09389E/.test(cssApp) &&
+  /@keyframes unixSpin/.test(cssApp) && /@keyframes unixFadeSlide/.test(cssApp) &&
+  /scale\(0\.97\)/.test(cssApp));
 
 t('errores JS: ' + errs.length, errs.length === 0, errs.slice(0,2).join(' | '));
 console.log(`TOTAL ${pass}/${pass+fail} PASS`);

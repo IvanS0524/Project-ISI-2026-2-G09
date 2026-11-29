@@ -3317,4 +3317,121 @@ body:has(#activeTripBanner:not(.hidden)) #screen13.more-screen.active {
   border-color: #FCA5A5;
 }
 
+/* ============ PERFIL ADMIN BOTÓN PRIMARIO + ANIMACIONES Y TRANSICIONES ============ */
+.admin-btn-primary,
+#btnGuardarPerfilAdmin {
+  width: 100%;
+  background: #0B46C4;
+  color: #FFFFFF;
+  border: none;
+  border-radius: 12px;
+  padding: 12px 16px;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  margin-top: 8px;
+  box-shadow: 0 4px 12px rgba(11, 70, 196, 0.2);
+}
+
+.admin-btn-primary:hover,
+#btnGuardarPerfilAdmin:hover {
+  background: #09389E;
+}
+
+.admin-btn-primary:disabled,
+#btnGuardarPerfilAdmin:disabled {
+  opacity: 0.72;
+  cursor: wait;
+  transform: none;
+}
+
+.btn,
+.btn-primary,
+.btn-ghost,
+.btn-danger,
+.btn-social,
+.admin-btn-primary,
+#btnGuardarPerfilAdmin,
+.admin-quick-btn,
+.admin-icon-btn,
+.admin-logout-btn,
+.admin-chip,
+.admin-nav-btn,
+.nav-btn,
+.quick-place,
+.btn-activar-config,
+.atb-btn,
+.veh-selector button,
+.tabs .tab {
+  transition: transform 0.12s ease, background-color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+}
+
+.btn:active:not(:disabled),
+.btn-primary:active:not(:disabled),
+.btn-ghost:active:not(:disabled),
+.btn-danger:active:not(:disabled),
+.btn-social:active:not(:disabled),
+.admin-btn-primary:active:not(:disabled),
+#btnGuardarPerfilAdmin:active:not(:disabled),
+.admin-quick-btn:active:not(:disabled),
+.admin-icon-btn:active:not(:disabled),
+.admin-logout-btn:active:not(:disabled),
+.admin-chip:active:not(:disabled),
+.admin-nav-btn:active:not(:disabled),
+.nav-btn:active:not(:disabled),
+.quick-place:active:not(:disabled),
+.btn-activar-config:active:not(:disabled),
+.atb-btn:active:not(:disabled),
+.veh-selector button:active:not(:disabled),
+.tabs .tab:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn:disabled,
+.admin-icon-btn:disabled {
+  transform: none;
+}
+
+@keyframes unixSpin {
+  to { transform: rotate(360deg); }
+}
+
+.is-spinning svg {
+  animation: unixSpin 0.8s linear infinite;
+}
+
+@keyframes unixFadeSlide {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.screen.active,
+.admin-tab-section.active:not(.hidden),
+.overlay:not(.hidden) .sheet,
+.admin-modal-overlay:not(.hidden) .admin-modal-sheet {
+  animation: unixFadeSlide 0.2s ease-out;
+}
+
+.admin-toast {
+  position: fixed;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1300;
+  background: #0A2540;
+  color: #FFFFFF;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 9px 16px;
+  border-radius: 999px;
+  box-shadow: 0 8px 20px rgba(10, 37, 64, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+  animation: unixFadeSlide 0.2s ease-out;
+}
+
+.admin-toast.hidden {
+  display: none !important;
+}
+
 
