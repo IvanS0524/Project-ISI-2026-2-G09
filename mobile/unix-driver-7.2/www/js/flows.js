@@ -95,6 +95,37 @@ const FLOW = (() => {
     return Math.max(3, Math.min(7, Math.round(base + delta)));
   }
 
+  function ordenarOfertasPorRecomendacion(ofertas) {
+    if (!Array.isArray(ofertas) || ofertas.length <= 1) return Array.isArray(ofertas) ? ofertas.slice() : [];
+    const precios = ofertas.map(o => Number(o.precio) || 0);
+    const etas = ofertas.map(o => Number(o.etaMin) || 0);
+    const ratings = ofertas.map(o => Number(o.rating) || 0);
+
+    const minP = Math.min(...precios), maxP = Math.max(...precios);
+    const minE = Math.min(...etas), maxE = Math.max(...etas);
+    const minR = Math.min(...ratings), maxR = Math.max(...ratings);
+
+    const conPuntaje = ofertas.map(o => {
+      const p = Number(o.precio) || 0;
+      const e = Number(o.etaMin) || 0;
+      const r = Number(o.rating) || 0;
+      const scorePrecio = maxP === minP ? 1 : (maxP - p) / (maxP - minP);
+      const scoreEta = maxE === minE ? 1 : (maxE - e) / (maxE - minE);
+      const scoreRating = maxR === minR ? 1 : (r - minR) / (maxR - minR);
+      const puntaje = (scorePrecio * 0.50) + (scoreEta * 0.35) + (scoreRating * 0.15);
+      return { oferta: o, puntaje, p, e, r };
+    });
+
+    conPuntaje.sort((a, b) => {
+      if (Math.abs(b.puntaje - a.puntaje) > 1e-12) return b.puntaje - a.puntaje;
+      if (a.p !== b.p) return a.p - b.p;
+      if (a.e !== b.e) return a.e - b.e;
+      return b.r - a.r;
+    });
+
+    return conPuntaje.map(x => x.oferta);
+  }
+
   const setBtnBuscar = (btn, disabled, label = 'Buscar opciones') => {
     if (!btn) return;
     btn.disabled = !!disabled;
@@ -476,8 +507,7 @@ const FLOW = (() => {
       return;
     }
 
-    trip.ofertas = ofertasCargadas;
-    // La primera oferta de la API ya viene recomendada por el ranking multicriterio
+    trip.ofertas = ordenarOfertasPorRecomendacion(ofertasCargadas);
     const mejor = trip.ofertas[0];
 
     if (radar) radar.classList.add('hidden');
@@ -1091,7 +1121,7 @@ const FLOW = (() => {
 
   return {
     elegirOrigen, elegirDestino, seleccionarVehiculo, recalcular, actualizarPrecio,
-    buscarViajes, mostrarOfertas, seleccionarOferta, conductorEnCamino, llegarConductor,
+    buscarViajes, mostrarOfertas, ordenarOfertasPorRecomendacion, seleccionarOferta, conductorEnCamino, llegarConductor,
     iniciarViaje, finalizarViaje, pagar, nuevoViaje,
     expirarSolicitudPorTimeout, cancelarPorNoShow,
     abrirCancelacion, elegirMotivo, pedirConfirmacionCancelacion, volverAlViaje,
