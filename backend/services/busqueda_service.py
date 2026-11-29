@@ -320,9 +320,9 @@ def ejecutar_busqueda_unificada(db: Session, datos: BusquedaCrear) -> Busqueda:
 
     # Perfiles tarifarios por proveedor en Cartagena (Tarifa base + valor por km)
     tarifas_proveedor = {
-        "uber": {"base": 5200, "km": 1650, "delta_min": 0},
-        "didi": {"base": 4600, "km": 1500, "delta_min": 2},
-        "indrive": {"base": 4800, "km": 1550, "delta_min": -2},
+        "uber": {"base": 3800, "km": 1600, "delta_min": 0},
+        "didi": {"base": 3300, "km": 1450, "delta_min": 2},
+        "indrive": {"base": 3500, "km": 1500, "delta_min": -2},
     }
 
     for idx, plataforma in enumerate(plataformas):
@@ -331,9 +331,10 @@ def ejecutar_busqueda_unificada(db: Session, datos: BusquedaCrear) -> Busqueda:
             continue
         config_tarifa = tarifas_proveedor[clave_plat]
 
-        # Redondear a centenas de pesos colombianos (COP)
-        precio_bruto = config_tarifa["base"] + (
-            float(distancia_km) * config_tarifa["km"]
+        # Redondear a centenas de pesos colombianos (COP) con piso realista para trayectos cortos
+        precio_bruto = max(
+            5500.0,
+            config_tarifa["base"] + (float(distancia_km) * config_tarifa["km"]),
         )
         precio_cop = Decimal(str(round(precio_bruto / 100.0) * 100))
         tiempo_est = max(4, minutos_base + config_tarifa["delta_min"])

@@ -443,11 +443,14 @@ function tarifaConfigurada(vehiculo) {
   const v = vehiculo === 'carro' ? 'carro' : 'moto';
   const n = x => typeof x === 'number' && isFinite(x) && x >= 0;
   if (v === 'moto' && !tarifaConfigurada('carro')) return false;
-  const central = v === 'carro' ? (p.primerKm && p.primerKm.carro) : (p.primerKm && p.primerKm.moto);
+  const tramos = (p.modo || 'lineal') === 'tramos';
+  const central = tramos
+    ? (v === 'carro' ? (p.primerKm && p.primerKm.carro) : (p.primerKm && p.primerKm.moto))
+    : (v === 'carro' ? (p.base && p.base.carro) : (p.base && p.base.moto));
   return n(central) && n(p.porKm && p.porKm[v]) && n(p.minimo && p.minimo[v]);
 }
 
-/** Kilómetros que se cobran: mínimo 1 y redondeo hacia arriba al km completo. */
+/** Kilómetros que se cobran: mínimo 1 y redondeo hacia arriba al km completo (solo en modo tramos). */
 function kmCobrable(km) {
   const d = Number(km);
   if (!isFinite(d) || d <= 0) return null;
@@ -462,40 +465,42 @@ function minimoDe(v) {
 }
 
 /**
- * Precio del automóvil: base por tramos según la distancia, con su mínimo.
+ * Precio del automóvil: proporcional a los km por carretera, con piso realista.
  * Es la ÚNICA función que aplica la fórmula; la moto deriva de este resultado.
  */
 function tarifaCarro(km) {
   const p = parametrosTarifa();
-  const cob = kmCobrable(km);
-  if (cob == null) return { ok: false, precio: null, motivo: 'SIN_DISTANCIA',
+  const kmNum = Number(km);
+  if (!isFinite(kmNum) || kmNum <= 0) return { ok: false, precio: null, motivo: 'SIN_DISTANCIA',
     detalle: 'Falta la distancia por carretera para calcular el precio.' };
   if (!tarifaConfigurada('carro')) return { ok: false, precio: null, motivo: 'TARIFA_NO_CONFIGURADA',
     detalle: 'La tarifa de automóvil aún no está configurada.' };
 
-  const tramos = (p.modo || 'tramos') === 'tramos';
+  const tramos = (p.modo || 'lineal') === 'tramos';
+  const cob = tramos ? kmCobrable(kmNum) : Math.round(kmNum * 10) / 10;
   const inicial = tramos ? p.primerKm.carro : p.base.carro;
   const porKm = p.porKm.carro;
-  let bruto = tramos ? inicial + (cob - 1) * porKm : inicial + Number(km) * porKm;
+  let bruto = tramos ? inicial + (cob - 1) * porKm : inicial + kmNum * porKm;
 
   const recargos = (p.recargos || []).filter(r => r && r.activo !== false && typeof r.pct === 'number' && r.pct > 0);
   const aplicados = [];
   recargos.forEach(r => {
-    if (r.desde_km == null || cob > Number(r.desde_km)) { bruto *= 1 + Number(r.pct); aplicados.push(r.nombre || r.id); }
+    if (r.desde_km == null || kmNum > Number(r.desde_km)) { bruto *= 1 + Number(r.pct); aplicados.push(r.nombre || r.id); }
   });
 
-  const paso = Number(p.redondeo) > 0 ? Number(p.redondeo) : 1;
+  const paso = Number(p.redondeo) > 0 ? Number(p.redondeo) : 100;
   let precio = Math.round(bruto / paso) * paso;
-  const minimo = minimoDe('carro');
-  const bajoMinimo = minimo != null && precio < minimo;
+  const minimoCfg = minimoDe('carro');
+  const minimo = minimoCfg != null ? minimoCfg : 5500;
+  const bajoMinimo = precio < minimo;
   if (bajoMinimo) precio = minimo;
 
-  return { ok: true, precio, km: Number(km), kmCobrable: cob, minimo, minimoAplicado: bajoMinimo,
+  return { ok: true, precio, km: kmNum, kmCobrable: cob, minimo, minimoAplicado: bajoMinimo,
     recargos: aplicados, vehiculo: 'carro', modo: tramos ? 'tramos' : 'lineal' };
 }
 
 /**
- * Precio de la motocicleta: 45 % del precio del automóvil, con mínimo propio.
+ * Precio de la motocicleta: 45 % del precio del automóvil, redondeado a centenas y con piso realista.
  * El porcentaje se aplica UNA sola vez, sobre el precio final del automóvil.
  */
 function tarifaMoto(km) {
@@ -505,9 +510,11 @@ function tarifaMoto(km) {
   if (!tarifaConfigurada('moto')) return { ok: false, precio: null, motivo: 'TARIFA_NO_CONFIGURADA',
     detalle: 'La tarifa de motocicleta aún no está configurada.' };
   const pct = (typeof p.motoPct === 'number' && p.motoPct > 0) ? p.motoPct : 0.45;
-  let precio = Math.round(auto.precio * pct);           // redondeo al peso más cercano
-  const minimo = minimoDe('moto');
-  const bajoMinimo = minimo != null && precio < minimo;
+  const paso = Number(p.redondeo) > 0 ? Number(p.redondeo) : 100;
+  let precio = Math.round((auto.precio * pct) / paso) * paso;
+  const minimoCfg = minimoDe('moto');
+  const minimo = minimoCfg != null ? minimoCfg : 2500;
+  const bajoMinimo = precio < minimo;
   if (bajoMinimo) precio = minimo;
   return { ok: true, precio, km: Number(km), kmCobrable: auto.kmCobrable, minimo, minimoAplicado: bajoMinimo,
     baseCarro: auto.precio, pct, vehiculo: 'moto', recargos: auto.recargos };

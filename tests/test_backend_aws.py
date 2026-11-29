@@ -136,6 +136,48 @@ def test_resolver_lugar_cartagena_flujos_y_respaldo(monkeypatch):
     lugar_ia_service.limpiar_cache_lugares()
 
 
+def test_tarifas_trayecto_corto_backend_realistas(monkeypatch):
+    """Verifica que las tarifas del backend para trayectos cortos (1.5 km) sean proporcionales y menores a $10.000."""
+    from types import SimpleNamespace
+    from backend.schemas.busqueda import BusquedaCrear
+    from backend.services import busqueda_service
+
+    ofertas_creadas = []
+    busqueda_fake = SimpleNamespace(id_busqueda=1, origen="Pie de la Popa", destino="Manga", estado="PROCESANDO", ofertas=[])
+    plataformas_fake = [
+        SimpleNamespace(id_plataforma=1, nombre="Uber", estado="ACTIVO"),
+        SimpleNamespace(id_plataforma=2, nombre="DiDi", estado="ACTIVO"),
+        SimpleNamespace(id_plataforma=3, nombre="inDrive", estado="ACTIVO"),
+    ]
+    conductores_fake = [SimpleNamespace(id_conductor=1, nombre="Carlos", calificacion=Decimal("4.9"))]
+    vehiculos_fake = [SimpleNamespace(id_vehiculo=1, marca="Renault", modelo="Logan", placa="CTG-100", tipo="carro")]
+
+    monkeypatch.setattr(busqueda_service.usuario_repository, "obtener_por_id", lambda db, uid: SimpleNamespace(id_usuario=uid))
+    monkeypatch.setattr(busqueda_service.busqueda_repository, "crear_busqueda", lambda db, datos, estado="PROCESANDO": busqueda_fake)
+    monkeypatch.setattr(busqueda_service.busqueda_repository, "listar_plataformas_activas", lambda db: plataformas_fake)
+    monkeypatch.setattr(busqueda_service.busqueda_repository, "listar_conductores", lambda db: conductores_fake)
+    monkeypatch.setattr(busqueda_service.busqueda_repository, "listar_vehiculos", lambda db: vehiculos_fake)
+    monkeypatch.setattr(busqueda_service, "obtener_distancia_trayecto_cartagena", lambda *a, **kw: Decimal("1.50"))
+
+    def fake_crear_oferta(db, **kwargs):
+        of = SimpleNamespace(
+            precio_estimado=kwargs["precio_estimado"],
+            tiempo_estimado=kwargs["tiempo_estimado"],
+            conductor=conductores_fake[0],
+        )
+        ofertas_creadas.append(of)
+        busqueda_fake.ofertas.append(of)
+        return of
+
+    monkeypatch.setattr(busqueda_service.busqueda_repository, "crear_oferta", fake_crear_oferta)
+    monkeypatch.setattr(busqueda_service.busqueda_repository, "actualizar_estado_busqueda", lambda db, b, est: b)
+
+    res = busqueda_service.ejecutar_busqueda_unificada(None, BusquedaCrear(origen="Pie de la Popa", destino="Manga", id_usuario=1))
+    precios = [float(o.precio_estimado) for o in res.ofertas]
+    assert len(precios) == 3
+    assert all(5500 <= pr <= 7000 for pr in precios)
+
+
 def test_calculo_dinamico_comision_sin_redundancia():
     """Verifica la regla de negocio: calcular el monto de comisión dinámicamente sin guardarlo en BD."""
     comision = Comision(porcentaje_aplicado=Decimal("5.50"), estado="PENDIENTE")
