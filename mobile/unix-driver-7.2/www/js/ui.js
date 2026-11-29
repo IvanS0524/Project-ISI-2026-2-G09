@@ -265,6 +265,30 @@ const UI = (() => {
     }
   }
 
+  function calcularComisionViajeRemoto(vr, tarifaNum, estadoLocal) {
+    if (estadoLocal === 'cancelado') return 0;
+    const numFinito = v => (v != null && v !== '' && isFinite(Number(v))) ? Number(v) : null;
+
+    if (vr && vr.comision && typeof vr.comision === 'object') {
+      const montoObj = numFinito(vr.comision.monto_calculado);
+      if (montoObj != null) return Math.round(montoObj);
+      const pctObj = numFinito(vr.comision.porcentaje_aplicado);
+      if (pctObj != null) return Math.round(tarifaNum * (pctObj / 100));
+    }
+
+    const comisionDirecta = numFinito(vr && vr.comision);
+    if (comisionDirecta != null) return Math.round(comisionDirecta);
+
+    const montoDirecto = numFinito(vr && vr.monto_comision);
+    if (montoDirecto != null) return Math.round(montoDirecto);
+
+    const pctExplicito = numFinito((vr && vr.porcentaje_aplicado != null) ? vr.porcentaje_aplicado : (vr && vr.porcentaje_comision));
+    if (pctExplicito != null) return Math.round(tarifaNum * (pctExplicito / 100));
+
+    const pctGlobal = (typeof COMISION_PCT === 'number' && isFinite(COMISION_PCT)) ? COMISION_PCT : 0.10;
+    return Math.round(tarifaNum * pctGlobal);
+  }
+
   function mapearViajeRemoto(vr, idUsuario) {
     const of = vr.oferta || {};
     const busq = of.busqueda || {};
@@ -287,7 +311,7 @@ const UI = (() => {
       destino: busq.destino || ('Viaje #' + vr.id_viaje + ' (' + plat + ')'),
       vehiculo: vehTipo,
       tarifa: tarifaNum,
-      comision: estadoLocal === 'cancelado' ? 0 : Math.round(tarifaNum * COMISION_PCT),
+      comision: calcularComisionViajeRemoto(vr, tarifaNum, estadoLocal),
       estado: estadoLocal,
       conductor: cond,
       plataforma: plat,
@@ -316,7 +340,13 @@ const UI = (() => {
 
     const reqSeq = ++seqSyncHistorial;
     try {
-      const viajesRemotos = await window.apiService.obtenerHistorialViajes(idUsuario);
+      const syncComProm = (typeof sincronizarComisionActivaDesdeNube === 'function')
+        ? sincronizarComisionActivaDesdeNube(true).catch(() => {})
+        : Promise.resolve();
+      const [viajesRemotos] = await Promise.all([
+        window.apiService.obtenerHistorialViajes(idUsuario),
+        syncComProm
+      ]);
       const idActual = obtenerIdUsuarioSesionActiva();
       if (reqSeq !== seqSyncHistorial || !idActual || idActual !== idUsuario) {
         return [];

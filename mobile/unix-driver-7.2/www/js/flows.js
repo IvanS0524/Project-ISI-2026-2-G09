@@ -24,7 +24,6 @@ const BLOQUEO_STRIKES_MIN = 5;
 
 const FLOW = (() => {
   let motivoSel = null;
-  let comisionActivaPct = COMISION_PCT;
   const pasoMinMs = 1000;      // 1 s = 1 min en la cuenta regresiva
   let rutaSeq = 0;             // evita resultados de peticiones antiguas
 
@@ -73,10 +72,29 @@ const FLOW = (() => {
     return raw || VEH_MOTO[idx % VEH_MOTO.length];
   }
 
-  function textoPorcentajeComision() {
-    const pct = (typeof comisionActivaPct === 'number' && isFinite(comisionActivaPct)) ? comisionActivaPct : COMISION_PCT;
-    return (pct * 100).toFixed(1).replace(/\.0$/, '');
+  function obtenerPctComision() {
+    if (typeof COMISION_PCT === 'number' && isFinite(COMISION_PCT)) return COMISION_PCT;
+    if (typeof window !== 'undefined' && typeof window.COMISION_PCT === 'number' && isFinite(window.COMISION_PCT)) {
+      return window.COMISION_PCT;
+    }
+    return 0.10;
   }
+
+  function textoPorcentajeComision() {
+    const pct = obtenerPctComision();
+    if (typeof formatoPorcentajeComision === 'function') {
+      return formatoPorcentajeComision(pct);
+    }
+    return (pct * 100).toFixed(2).replace(/\.?0+$/, '');
+  }
+
+  function calcularEtaConductor(platId, tiempoApi, idx = 0) {
+    const base = platId === 'didi' ? 4 : (platId === 'indrive' ? 6 : 5);
+    const seed = Math.round(Number(tiempoApi) || 0) + Math.max(0, Number(idx) || 0);
+    const delta = (seed % 3) - 1; // -1, 0 o +1
+    return Math.max(3, Math.min(7, Math.round(base + delta)));
+  }
+
   const setBtnBuscar = (btn, disabled, label = 'Buscar opciones') => {
     if (!btn) return;
     btn.disabled = !!disabled;
@@ -84,18 +102,26 @@ const FLOW = (() => {
   };
 
   /* Sincroniza el porcentaje de comisión vigente en AWS RDS (GET /comisiones/configuracion/activa) */
-  async function sincronizarComisionVigente() {
-    if (typeof window === 'undefined' || !window.apiService || typeof window.apiService.obtenerComisionActiva !== 'function') return;
+  async function sincronizarComisionVigente(forzar = false) {
+    if (typeof sincronizarComisionActivaDesdeNube === 'function') {
+      const pct = await sincronizarComisionActivaDesdeNube(forzar);
+      setText('commissionLabel', 'Comisión UniX Driver (' + textoPorcentajeComision() + '%)');
+      return pct;
+    }
+    if (typeof window === 'undefined' || !window.apiService || typeof window.apiService.obtenerComisionActiva !== 'function') {
+      return obtenerPctComision();
+    }
     try {
       const cfg = await window.apiService.obtenerComisionActiva();
       const pct = Number(cfg && cfg.porcentaje);
       if (isFinite(pct) && pct >= 0 && pct <= 100) {
-        comisionActivaPct = pct / 100;
+        if (typeof actualizarComisionGlobal === 'function') actualizarComisionGlobal(pct);
         setText('commissionLabel', 'Comisión UniX Driver (' + textoPorcentajeComision() + '%)');
       }
     } catch (_) { }
+    return obtenerPctComision();
   }
-  setTimeout(sincronizarComisionVigente, 400);
+  setTimeout(() => { sincronizarComisionVigente(false); }, 400);
 
   /* Helper para obtener el id_usuario autenticado en RDS (null si no hay sesión real) */
   function obtenerIdUsuarioActivo() {
@@ -282,7 +308,7 @@ const FLOW = (() => {
     trip.tarifa = r.precio;
     trip.tarifaOk = true;
     trip.tarifaDetalle = r.detalle;
-    trip.comision = Math.round(r.precio * comisionActivaPct);
+    trip.comision = Math.round(r.precio * obtenerPctComision());
     chip.className = 'zone-chip';
     chip.classList.remove('hidden');
     chip.textContent = vehLabel(trip.vehiculo) + ' · ' + money(r.precio);
@@ -413,7 +439,7 @@ const FLOW = (() => {
             plataforma: nombrePlat,
             plataformaId: platId,
             precio: precioAjustado,
-            etaMin: Number(of.tiempo_estimado) || 5,
+            etaMin: calcularEtaConductor(platId, of.tiempo_estimado, idx),
             conductor: (of.conductor && of.conductor.nombre) ? of.conductor.nombre : 'Conductor verificado',
             vehiculo: vehTexto,
             placa: (of.vehiculo && of.vehiculo.placa) ? of.vehiculo.placa : '---',
@@ -588,12 +614,15 @@ const FLOW = (() => {
     }
 
     // Exigir registro exitoso del viaje (POST /viajes/solicitar) antes de avanzar
+    // y sincronizar en paralelo la tasa de comisión vigente desde la nube
     let idViajeReal = null;
     try {
-      if (typeof window !== 'undefined' && window.apiService && typeof window.apiService.solicitarViaje === 'function') {
-        const dataViaje = await window.apiService.solicitarViaje(o.id_oferta);
-        if (dataViaje && dataViaje.id_viaje) idViajeReal = dataViaje.id_viaje;
-      } else {
+      const syncComProm = sincronizarComisionVigente(true).catch(() => {});
+      const solicitarProm = (async () => {
+        if (typeof window !== 'undefined' && window.apiService && typeof window.apiService.solicitarViaje === 'function') {
+          const dataViaje = await window.apiService.solicitarViaje(o.id_oferta);
+          return (dataViaje && dataViaje.id_viaje) ? dataViaje.id_viaje : null;
+        }
         const apiUrl = (window.UNIX_API_URL || 'http://localhost:8000').replace(/\/+$/, '');
         const resp = await fetch(`${apiUrl}/viajes/solicitar`, {
           method: 'POST',
@@ -602,9 +631,12 @@ const FLOW = (() => {
         });
         if (resp.ok) {
           const dataViaje = await resp.json();
-          if (dataViaje && dataViaje.id_viaje) idViajeReal = dataViaje.id_viaje;
+          if (dataViaje && dataViaje.id_viaje) return dataViaje.id_viaje;
         }
-      }
+        return null;
+      })();
+      const [idViajeRes] = await Promise.all([solicitarProm, syncComProm]);
+      idViajeReal = idViajeRes;
     } catch (_) {
       idViajeReal = null;
     }
@@ -621,7 +653,7 @@ const FLOW = (() => {
     o.vehiculo = resolverModeloCoherente(o.vehiculo, trip.vehiculo, o.id_oferta || i);
     trip.oferta = o;
     trip.tarifa = o.precio;
-    trip.comision = Math.round(o.precio * comisionActivaPct);
+    trip.comision = Math.round(o.precio * obtenerPctComision());
     trip.etaMin = o.etaMin;
     trip.id_viaje = idViajeReal;
     trip.estado = ESTADOS.ASIGNADO;
@@ -856,8 +888,20 @@ const FLOW = (() => {
   }
 
   /* ============ 7. Cobro (Liquida comisión automáticamente en AWS RDS) ============ */
+  function pintarResumenCobro(tarifa) {
+    const pctAplicado = obtenerPctComision();
+    const comision = Math.round(tarifa * pctAplicado);
+    const pctTexto = textoPorcentajeComision();
+    if (trip) trip.comision = comision;
+    setText('fare', money(tarifa));
+    setText('commissionLabel', 'Comisión UniX Driver (' + pctTexto + '%)');
+    setText('commission', '-' + money(comision));
+    setText('net', money(tarifa - comision));
+  }
+
   function finalizarViaje() {
     if (!trip || trip.estado !== ESTADOS.EN_CURSO) return;
+    const rid = trip.requestId;
     trip.estado = ESTADOS.COMPLETADO;
     limpiarTimers();
     const road = $('road');
@@ -865,29 +909,30 @@ const FLOW = (() => {
     const tarifa = trip.tarifa;
     if (trip.id_viaje) actualizarEstadoViajeBackend(trip.id_viaje, 'COMPLETADO', tarifa);
 
-    const pctAplicado = (typeof comisionActivaPct === 'number' && isFinite(comisionActivaPct)) ? comisionActivaPct : COMISION_PCT;
-    const comision = Math.round(tarifa * pctAplicado);
-    const pctTexto = (pctAplicado * 100).toFixed(1).replace(/\.0$/, '');
     setText('fareBig', money(tarifa));
     setText('fareRoute', nombreOrigen() + ' → ' + nombreDestino() + ' · ' + kmTexto(trip.rutaKm));
     setText('payConductor', (trip.oferta && trip.oferta.conductor) ? trip.oferta.conductor : 'Conductor verificado');
     setText('payVehiculo', vehLabel(trip.vehiculo) + (trip.oferta && trip.oferta.plataforma ? ' · ' + trip.oferta.plataforma : ''));
     setText('payDistancia', kmTexto(trip.rutaKm));
-    setText('fare', money(tarifa));
-    setText('commissionLabel', 'Comisión UniX Driver (' + pctTexto + '%)');
-    setText('commission', '-' + money(comision));
-    setText('net', money(tarifa - comision));
+    pintarResumenCobro(tarifa);
     UI.setNotice('paymentNotice', '');
     UI.goToScreen(7);
+
+    sincronizarComisionVigente(true).then(() => {
+      if (trip && trip.requestId === rid && trip.estado === ESTADOS.COMPLETADO) {
+        pintarResumenCobro(trip.tarifa);
+      }
+    }).catch(() => {});
   }
 
   function pagar() {
     if (!trip || trip.estado !== ESTADOS.COMPLETADO) return;
     const metodo = ($('metodoPago') || {}).value || 'tarjeta';
     const tarifa = trip.tarifa;
-    const pctAplicado = (typeof comisionActivaPct === 'number' && isFinite(comisionActivaPct)) ? comisionActivaPct : COMISION_PCT;
+    const pctAplicado = obtenerPctComision();
     const comision = Math.round(tarifa * pctAplicado);
     const pctTexto = textoPorcentajeComision();
+    trip.comision = comision;
     const recibo = 'REC-' + Date.now().toString(36).toUpperCase().slice(-6);
     trip.pago = { metodo, monto: tarifa, comision, neto: tarifa - comision, folio: recibo };
     trip.estado = 'pagado';
