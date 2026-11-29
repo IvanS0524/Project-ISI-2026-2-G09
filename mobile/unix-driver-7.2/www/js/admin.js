@@ -511,8 +511,12 @@ const ADMIN = (() => {
         id_administrador: idAdmin
       });
       state.configActiva = nueva || { id_configuracion: Date.now(), porcentaje: pct, estado: 'ACTIVA', id_administrador: idAdmin };
-      COMISION_PCT = pct / 100;
-      if (typeof window !== 'undefined') window.COMISION_PCT = COMISION_PCT;
+      if (typeof actualizarComisionGlobal === 'function') {
+        actualizarComisionGlobal(pct);
+      } else {
+        COMISION_PCT = Number((pct / 100).toFixed(6));
+        if (typeof window !== 'undefined') window.COMISION_PCT = COMISION_PCT;
+      }
       if (inp) delete inp.dataset.editado;
 
       await recargarDatos(true);
@@ -639,9 +643,32 @@ const ADMIN = (() => {
     renderReportes();
   }
 
+  let toastTimer = null;
+
+  function mostrarToast(texto = 'Datos actualizados', duracionMs = 2000) {
+    const toast = $('adminToast');
+    if (!toast) return;
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    toast.textContent = texto;
+    toast.classList.remove('hidden');
+    toastTimer = setTimeout(() => {
+      toastTimer = null;
+      toast.classList.add('hidden');
+    }, Math.max(400, Number(duracionMs) || 2000));
+  }
+
   async function recargarDatos(silencioso = false) {
+    if (state.cargando && !silencioso) return;
     if (!silencioso) setAviso('adminNotice', '');
     state.cargando = true;
+    const btnRefresh = $('btnAdminRefresh');
+    if (!silencioso && btnRefresh) {
+      btnRefresh.classList.add('is-spinning');
+      btnRefresh.disabled = true;
+    }
     try {
       const [resUsr, resVia, resCom, resAct, resHist] = await Promise.allSettled([
         window.apiService.listarUsuarios(),
@@ -664,8 +691,12 @@ const ADMIN = (() => {
         state.configActiva = resAct.value;
         const p = Number(resAct.value.porcentaje);
         if (isFinite(p) && p >= 0 && p <= 100) {
-          COMISION_PCT = p / 100;
-          if (typeof window !== 'undefined') window.COMISION_PCT = COMISION_PCT;
+          if (typeof actualizarComisionGlobal === 'function') {
+            actualizarComisionGlobal(p);
+          } else {
+            COMISION_PCT = Number((p / 100).toFixed(6));
+            if (typeof window !== 'undefined') window.COMISION_PCT = COMISION_PCT;
+          }
         }
       }
       if (resHist.status === 'fulfilled' && Array.isArray(resHist.value)) {
@@ -674,7 +705,14 @@ const ADMIN = (() => {
     } catch (_) {
     } finally {
       state.cargando = false;
+      if (!silencioso && btnRefresh) {
+        btnRefresh.classList.remove('is-spinning');
+        btnRefresh.disabled = false;
+      }
       renderTodo();
+      if (!silencioso) {
+        mostrarToast('Datos actualizados', 2000);
+      }
     }
   }
 
@@ -782,7 +820,7 @@ const ADMIN = (() => {
 
     if (btn) {
       btn.disabled = true;
-      btn.textContent = 'Guardando…';
+      btn.textContent = 'Guardando...';
     }
     try {
       const payload = { nombre, telefono };
@@ -815,6 +853,12 @@ const ADMIN = (() => {
   }
 
   function ocultar() {
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    const toast = $('adminToast');
+    if (toast) toast.classList.add('hidden');
     cerrarPerfilAdmin();
     state.usuariosRevelados = {};
     const view = $('adminAppView');
