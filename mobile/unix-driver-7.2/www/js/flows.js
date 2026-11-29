@@ -462,7 +462,9 @@ const FLOW = (() => {
             ? 'didi'
             : (nombrePlat.toLowerCase().includes('indrive') ? 'indrive' : 'uber');
           const precioApi = Number(of.precio_estimado) || trip.tarifa;
-          const precioAjustado = esMoto ? Math.max(5000, r2(precioApi * 0.45)) : r2(precioApi);
+          const precioAjustado = esMoto
+            ? Math.max(2500, r2(precioApi * 0.45))
+            : Math.max(5500, r2(precioApi));
           const vehTexto = resolverModeloCoherente(of.vehiculo, trip.vehiculo, (of.id_oferta || 0) + idx);
 
           return {
