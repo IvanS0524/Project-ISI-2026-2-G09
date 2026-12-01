@@ -10,6 +10,13 @@ from sqlalchemy import text
 from backend.database.conexion import engine
 from backend.database.repository import usuario_repository
 from backend.models.comision import Comision
+from backend.models.enums import (
+    EstadoBusqueda,
+    EstadoComision,
+    EstadoPlataforma,
+    EstadoUsuario,
+    EstadoViaje,
+)
 from backend.models.usuario import Usuario
 from backend.models.viaje import Viaje
 from backend.services.busqueda_service import (
@@ -143,17 +150,23 @@ def test_tarifas_trayecto_corto_backend_realistas(monkeypatch):
     from backend.services import busqueda_service
 
     ofertas_creadas = []
-    busqueda_fake = SimpleNamespace(id_busqueda=1, origen="Pie de la Popa", destino="Manga", estado="PROCESANDO", ofertas=[])
+    busqueda_fake = SimpleNamespace(
+        id_busqueda=1,
+        origen="Pie de la Popa",
+        destino="Manga",
+        estado=EstadoBusqueda.PROCESANDO.value,
+        ofertas=[],
+    )
     plataformas_fake = [
-        SimpleNamespace(id_plataforma=1, nombre="Uber", estado="ACTIVO"),
-        SimpleNamespace(id_plataforma=2, nombre="DiDi", estado="ACTIVO"),
-        SimpleNamespace(id_plataforma=3, nombre="inDrive", estado="ACTIVO"),
+        SimpleNamespace(id_plataforma=1, nombre="Uber", estado=EstadoPlataforma.ACTIVO.value),
+        SimpleNamespace(id_plataforma=2, nombre="DiDi", estado=EstadoPlataforma.ACTIVO.value),
+        SimpleNamespace(id_plataforma=3, nombre="inDrive", estado=EstadoPlataforma.ACTIVO.value),
     ]
     conductores_fake = [SimpleNamespace(id_conductor=1, nombre="Carlos", calificacion=Decimal("4.9"))]
     vehiculos_fake = [SimpleNamespace(id_vehiculo=1, marca="Renault", modelo="Logan", placa="CTG-100", tipo="carro")]
 
     monkeypatch.setattr(busqueda_service.usuario_repository, "obtener_por_id", lambda db, uid: SimpleNamespace(id_usuario=uid))
-    monkeypatch.setattr(busqueda_service.busqueda_repository, "crear_busqueda", lambda db, datos, estado="PROCESANDO": busqueda_fake)
+    monkeypatch.setattr(busqueda_service.busqueda_repository, "crear_busqueda", lambda db, datos, estado=EstadoBusqueda.PROCESANDO.value: busqueda_fake)
     monkeypatch.setattr(busqueda_service.busqueda_repository, "listar_plataformas_activas", lambda db: plataformas_fake)
     monkeypatch.setattr(busqueda_service.busqueda_repository, "listar_conductores", lambda db: conductores_fake)
     monkeypatch.setattr(busqueda_service.busqueda_repository, "listar_vehiculos", lambda db: vehiculos_fake)
@@ -180,7 +193,7 @@ def test_tarifas_trayecto_corto_backend_realistas(monkeypatch):
 
 def test_calculo_dinamico_comision_sin_redundancia():
     """Verifica la regla de negocio: calcular el monto de comisión dinámicamente sin guardarlo en BD."""
-    comision = Comision(porcentaje_aplicado=Decimal("5.50"), estado="PENDIENTE")
+    comision = Comision(porcentaje_aplicado=Decimal("5.50"), estado=EstadoComision.GENERADA.value)
     monto = comision.calcular_comision(Decimal("15500.00"))
     assert monto == Decimal("852.50")
 
@@ -202,19 +215,19 @@ def test_limpiar_viajes_solicitados_huerfanos():
     v_huerfano = Viaje(
         id_viaje=10,
         id_oferta=1,
-        estado="SOLICITADO",
+        estado=EstadoViaje.SOLICITADO.value,
         fecha_hora_inicio=ahora - timedelta(minutes=7),
     )
     v_reciente = Viaje(
         id_viaje=11,
         id_oferta=2,
-        estado="SOLICITADO",
+        estado=EstadoViaje.SOLICITADO.value,
         fecha_hora_inicio=ahora - timedelta(minutes=2),
     )
     v_completado = Viaje(
         id_viaje=12,
         id_oferta=3,
-        estado="COMPLETADO",
+        estado=EstadoViaje.COMPLETADO.value,
         precio_final=Decimal("14000.00"),
         fecha_hora_inicio=ahora - timedelta(minutes=30),
         fecha_hora_fin=ahora - timedelta(minutes=15),
@@ -226,12 +239,12 @@ def test_limpiar_viajes_solicitados_huerfanos():
     )
 
     assert len(resultado) == 1 or len(resultado) == 3
-    assert v_huerfano.estado == "CANCELADO"
+    assert v_huerfano.estado == EstadoViaje.CANCELADO.value
     assert v_huerfano.precio_final == Decimal("0.00")
     assert v_huerfano.fecha_hora_fin is not None
-    assert v_reciente.estado == "SOLICITADO"
+    assert v_reciente.estado == EstadoViaje.SOLICITADO.value
     assert v_reciente.fecha_hora_fin is None
-    assert v_completado.estado == "COMPLETADO"
+    assert v_completado.estado == EstadoViaje.COMPLETADO.value
     assert db.commits == 1
     assert db.refreshes == [10]
 
@@ -248,7 +261,7 @@ def test_recuperacion_contrasena_exito_incorrecto_y_expirado(monkeypatch):
         nombre="Ana Torres",
         correo="ana@correo.com",
         contrasena=usuario_service._encriptar_contrasena("anterior123"),
-        estado="ACTIVO",
+        estado=EstadoUsuario.ACTIVO.value,
         id_rol=1,
     )
     peticiones_brevo = []
@@ -401,7 +414,7 @@ def test_autenticar_con_google_nuevo_existente_y_errores(monkeypatch):
             contrasena=contrasena_hash,
             telefono=datos.telefono,
             fecha_nacimiento=datos.fecha_nacimiento,
-            estado="ACTIVO",
+            estado=EstadoUsuario.ACTIVO.value,
             id_rol=datos.id_rol,
         )
         siguiente_id["n"] += 1
@@ -425,7 +438,7 @@ def test_autenticar_con_google_nuevo_existente_y_errores(monkeypatch):
     assert u_nuevo.correo == "laura.gomez@gmail.com"
     assert u_nuevo.nombre == "Laura Gómez"
     assert u_nuevo.id_rol == 1
-    assert u_nuevo.estado == "ACTIVO"
+    assert u_nuevo.estado == EstadoUsuario.ACTIVO.value
     assert u_nuevo.telefono is None
     assert len(u_nuevo.contrasena) == 64
 
@@ -435,7 +448,7 @@ def test_autenticar_con_google_nuevo_existente_y_errores(monkeypatch):
     assert len(almacen) == 1
 
     # 3. Usuario existente INACTIVO -> 403
-    u_rep.estado = "INACTIVO"
+    u_rep.estado = EstadoUsuario.INACTIVO.value
     with pytest.raises(HTTPException) as exc_inactivo:
         usuario_service.autenticar_con_google(None, "x" * 32)
     assert exc_inactivo.value.status_code == 403
