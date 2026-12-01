@@ -1,14 +1,11 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal, Optional
+from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.models.enums import EstadoViaje
 from backend.schemas.busqueda import OfertaRespuesta
-
-EstadoViajeLiteral = Literal[
-    "SOLICITADO", "ACEPTADO", "EN_CURSO", "COMPLETADO", "CANCELADO"
-]
 
 
 class ViajeCrear(BaseModel):
@@ -25,7 +22,7 @@ class ViajeCrear(BaseModel):
 class ViajeActualizarEstado(BaseModel):
     """Esquema de entrada para actualizar el estado y datos de cierre de un viaje."""
 
-    estado: EstadoViajeLiteral = Field(..., examples=["COMPLETADO"])
+    estado: EstadoViaje = Field(..., examples=[EstadoViaje.COMPLETADO.value])
     precio_final: Optional[Decimal] = Field(
         None, ge=0, examples=[Decimal("15500.00")]
     )
@@ -40,7 +37,7 @@ class ViajeRespuesta(BaseModel):
     fecha_hora_inicio: Optional[datetime] = None
     fecha_hora_fin: Optional[datetime] = None
     precio_final: Optional[Decimal] = None
-    estado: str
+    estado: EstadoViaje
     id_oferta: int
     oferta: Optional[OfertaRespuesta] = None
 

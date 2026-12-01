@@ -1,7 +1,9 @@
 from datetime import date, datetime
-from typing import Literal, Optional
+from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from backend.models.enums import EstadoUsuario
 
 
 class RolRespuesta(BaseModel):
@@ -57,8 +59,8 @@ class UsuarioActualizar(BaseModel):
 class UsuarioEstadoActualizar(BaseModel):
     """Esquema de entrada para cambiar el estado de una cuenta de usuario (Administrador)."""
 
-    estado: Literal["ACTIVO", "INACTIVO", "SUSPENDIDO"] = Field(
-        ..., examples=["ACTIVO"]
+    estado: EstadoUsuario = Field(
+        ..., examples=[EstadoUsuario.ACTIVO.value]
     )
 
 
@@ -87,7 +89,7 @@ class UsuarioRespuesta(UsuarioBase):
 
     id_usuario: int
     fecha_registro: datetime
-    estado: str
+    estado: EstadoUsuario
     id_rol: int
     rol: Optional[RolRespuesta] = None
 

@@ -3,6 +3,7 @@ from backend.schemas.usuario import (
     UsuarioActualizar,
     UsuarioBase,
     UsuarioCrear,
+    UsuarioEstadoActualizar,
     UsuarioLogin,
     UsuarioRespuesta,
 )
@@ -31,6 +32,7 @@ __all__ = [
     "UsuarioCrear",
     "UsuarioLogin",
     "UsuarioActualizar",
+    "UsuarioEstadoActualizar",
     "UsuarioRespuesta",
     "PlataformaRespuesta",
     "ConductorRespuesta",

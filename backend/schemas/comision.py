@@ -1,13 +1,11 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal, Optional
+from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
+from backend.models.enums import EstadoComision, EstadoConfiguracion
 from backend.schemas.viaje import ViajeRespuesta
-
-EstadoConfiguracionLiteral = Literal["ACTIVA", "INACTIVA"]
-EstadoComisionLiteral = Literal["GENERADA", "PAGADA", "ANULADA"]
 
 
 class ConfiguracionComisionCrear(BaseModel):
@@ -20,7 +18,7 @@ class ConfiguracionComisionCrear(BaseModel):
         ..., examples=["2026-10-01T00:00:00"]
     )
     fecha_fin: Optional[datetime] = Field(None)
-    estado: EstadoConfiguracionLiteral = Field(default="ACTIVA")
+    estado: EstadoConfiguracion = Field(default=EstadoConfiguracion.ACTIVA)
     id_administrador: int = Field(..., gt=0, examples=[5])
 
 
@@ -31,7 +29,7 @@ class ConfiguracionComisionRespuesta(BaseModel):
     porcentaje: Decimal
     fecha_inicio: datetime
     fecha_fin: Optional[datetime] = None
-    estado: str
+    estado: EstadoConfiguracion
     id_administrador: int
 
     model_config = ConfigDict(from_attributes=True)
@@ -43,7 +41,7 @@ class ComisionRespuesta(BaseModel):
     id_comision: int
     porcentaje_aplicado: Decimal
     fecha_generacion: datetime
-    estado: str
+    estado: EstadoComision
     id_viaje: int
     id_configuracion: int
     viaje: Optional[ViajeRespuesta] = None

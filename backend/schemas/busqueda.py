@@ -4,13 +4,15 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.models.enums import EstadoBusqueda, EstadoOferta, EstadoPlataforma
+
 
 class PlataformaRespuesta(BaseModel):
     """Esquema de salida para la entidad Plataforma."""
 
     id_plataforma: int
     nombre: str
-    estado: str
+    estado: EstadoPlataforma
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -58,7 +60,7 @@ class OfertaRespuesta(BaseModel):
     tiempo_estimado: int
     distancia: Decimal
     fecha_hora_respuesta: datetime
-    estado: str
+    estado: EstadoOferta
     id_busqueda: int
     plataforma: PlataformaRespuesta
     conductor: ConductorRespuesta
@@ -97,7 +99,7 @@ class BusquedaRespuesta(BaseModel):
     origen: str
     destino: str
     fecha_hora: datetime
-    estado: str
+    estado: EstadoBusqueda
     id_usuario: int
     ofertas: list[OfertaRespuesta] = []
 
