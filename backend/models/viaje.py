@@ -13,6 +13,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.database.base import Base
+from backend.models.enums import EstadoViaje
 
 
 class Viaje(Base):
@@ -46,7 +47,7 @@ class Viaje(Base):
     estado: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
-        default="SOLICITADO",
+        default=EstadoViaje.SOLICITADO.value,
         server_default="SOLICITADO",
     )
     id_oferta: Mapped[int] = mapped_column(

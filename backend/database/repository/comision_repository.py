@@ -4,6 +4,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from backend.models.comision import Comision, ConfiguracionComision
+from backend.models.enums import EstadoComision, EstadoConfiguracion
 from backend.schemas.comision import ConfiguracionComisionCrear
 
 
@@ -13,7 +14,7 @@ def obtener_configuracion_activa(
     """Obtiene la configuración de comisión vigente con estado 'ACTIVA'."""
     return (
         db.query(ConfiguracionComision)
-        .filter(ConfiguracionComision.estado == "ACTIVA")
+        .filter(ConfiguracionComision.estado == EstadoConfiguracion.ACTIVA.value)
         .order_by(ConfiguracionComision.id_configuracion.desc())
         .first()
     )
@@ -43,16 +44,24 @@ def crear_configuracion_comision(
     Si la nueva regla entra como 'ACTIVA', desactiva las anteriores en la misma transacción
     para garantizar que exista una única configuración vigente.
     """
-    if datos.estado == "ACTIVA":
+    estado_valor = (
+        datos.estado.value
+        if isinstance(datos.estado, EstadoConfiguracion)
+        else datos.estado
+    )
+    if estado_valor == EstadoConfiguracion.ACTIVA.value:
         db.query(ConfiguracionComision).filter(
-            ConfiguracionComision.estado == "ACTIVA"
-        ).update({ConfiguracionComision.estado: "INACTIVA"}, synchronize_session=False)
+            ConfiguracionComision.estado == EstadoConfiguracion.ACTIVA.value
+        ).update(
+            {ConfiguracionComision.estado: EstadoConfiguracion.INACTIVA.value},
+            synchronize_session=False,
+        )
 
     nueva_config = ConfiguracionComision(
         porcentaje=datos.porcentaje,
         fecha_inicio=datos.fecha_inicio,
         fecha_fin=datos.fecha_fin,
-        estado=datos.estado,
+        estado=estado_valor,
         id_administrador=datos.id_administrador,
     )
     db.add(nueva_config)
@@ -66,14 +75,15 @@ def crear_comision_viaje(
     id_viaje: int,
     id_configuracion: int,
     porcentaje_aplicado: Decimal,
-    estado: str = "GENERADA",
+    estado: EstadoComision | str = EstadoComision.GENERADA.value,
 ) -> Comision:
     """Registra la comisión asociada a un viaje (sin almacenar monto redundante)."""
+    estado_valor = estado.value if isinstance(estado, EstadoComision) else estado
     nueva_comision = Comision(
         id_viaje=id_viaje,
         id_configuracion=id_configuracion,
         porcentaje_aplicado=porcentaje_aplicado,
-        estado=estado,
+        estado=estado_valor,
     )
     db.add(nueva_comision)
     db.commit()
