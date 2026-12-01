@@ -14,6 +14,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.database.base import Base
+from backend.models.enums import EstadoBusqueda, EstadoOferta, EstadoPlataforma
 
 
 class Plataforma(Base):
@@ -34,7 +35,7 @@ class Plataforma(Base):
         String(50), nullable=False, unique=True
     )
     estado: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="ACTIVO", server_default="ACTIVO"
+        String(20), nullable=False, default=EstadoPlataforma.ACTIVO.value, server_default="ACTIVO"
     )
 
     # Relación 1:N -> Una plataforma puede ofrecer muchas ofertas
@@ -110,7 +111,7 @@ class Busqueda(Base):
     estado: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
-        default="PENDIENTE",
+        default=EstadoBusqueda.PENDIENTE.value,
         server_default="PENDIENTE",
     )
     id_usuario: Mapped[int] = mapped_column(
@@ -154,7 +155,7 @@ class Oferta(Base):
     estado: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
-        default="DISPONIBLE",
+        default=EstadoOferta.DISPONIBLE.value,
         server_default="DISPONIBLE",
     )
 

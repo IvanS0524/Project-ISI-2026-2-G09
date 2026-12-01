@@ -14,6 +14,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.database.base import Base
+from backend.models.enums import EstadoComision, EstadoConfiguracion
 
 
 class ConfiguracionComision(Base):
@@ -44,7 +45,7 @@ class ConfiguracionComision(Base):
     estado: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
-        default="ACTIVA",
+        default=EstadoConfiguracion.ACTIVA.value,
         server_default="ACTIVA",
     )
     id_administrador: Mapped[int] = mapped_column(
@@ -87,7 +88,7 @@ class Comision(Base):
     estado: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
-        default="GENERADA",
+        default=EstadoComision.GENERADA.value,
         server_default="GENERADA",
     )
     id_viaje: Mapped[int] = mapped_column(

@@ -5,6 +5,7 @@ from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, Str
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.database.base import Base
+from backend.models.enums import EstadoUsuario
 
 
 class Rol(Base):
@@ -52,7 +53,7 @@ class Usuario(Base):
         Date, nullable=True
     )
     estado: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="ACTIVO", server_default="ACTIVO"
+        String(20), nullable=False, default=EstadoUsuario.ACTIVO.value, server_default="ACTIVO"
     )
     id_rol: Mapped[int] = mapped_column(
         Integer,
