@@ -11,18 +11,28 @@ from backend.database.repository import (
     usuario_repository,
     viaje_repository,
 )
+from backend.models.enums import EstadoComision, EstadoOferta, EstadoViaje
 from backend.models.viaje import Viaje
 from backend.schemas.viaje import ViajeActualizarEstado, ViajeCrear
 
 TIMEOUT_VIAJE_SOLICITADO_MIN = 5
 
 # Máquina de estados del viaje: estado actual -> estados destino permitidos.
-TRANSICIONES_VIAJE: dict[str, set[str]] = {
-    "SOLICITADO": {"ACEPTADO", "EN_CURSO", "COMPLETADO", "CANCELADO"},
-    "ACEPTADO": {"EN_CURSO", "COMPLETADO", "CANCELADO"},
-    "EN_CURSO": {"COMPLETADO", "CANCELADO"},
-    "COMPLETADO": set(),
-    "CANCELADO": set(),
+TRANSICIONES_VIAJE: dict[EstadoViaje, set[EstadoViaje]] = {
+    EstadoViaje.SOLICITADO: {
+        EstadoViaje.ACEPTADO,
+        EstadoViaje.EN_CURSO,
+        EstadoViaje.COMPLETADO,
+        EstadoViaje.CANCELADO,
+    },
+    EstadoViaje.ACEPTADO: {
+        EstadoViaje.EN_CURSO,
+        EstadoViaje.COMPLETADO,
+        EstadoViaje.CANCELADO,
+    },
+    EstadoViaje.EN_CURSO: {EstadoViaje.COMPLETADO, EstadoViaje.CANCELADO},
+    EstadoViaje.COMPLETADO: set(),
+    EstadoViaje.CANCELADO: set(),
 }
 
 
@@ -38,10 +48,15 @@ def solicitar_viaje(db: Session, datos: ViajeCrear) -> Viaje:
             detail=f"La oferta con id {datos.id_oferta} no existe.",
         )
 
-    if oferta.estado in ("NO_DISPONIBLE", "EXPIRADA"):
+    if oferta.estado in (EstadoOferta.NO_DISPONIBLE, EstadoOferta.EXPIRADA):
+        estado_oferta = (
+            oferta.estado.value
+            if isinstance(oferta.estado, EstadoOferta)
+            else oferta.estado
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"La oferta seleccionada no está disponible (estado actual: {oferta.estado}).",
+            detail=f"La oferta seleccionada no está disponible (estado actual: {estado_oferta}).",
         )
 
     viaje_existente = viaje_repository.obtener_viaje_por_oferta(
@@ -56,10 +71,12 @@ def solicitar_viaje(db: Session, datos: ViajeCrear) -> Viaje:
     viaje = viaje_repository.crear_viaje(
         db=db,
         datos=datos,
-        estado="SOLICITADO",
+        estado=EstadoViaje.SOLICITADO,
         fecha_hora_inicio=datetime.now(),
     )
-    busqueda_repository.actualizar_estado_oferta(db, oferta, "SELECCIONADA")
+    busqueda_repository.actualizar_estado_oferta(
+        db, oferta, EstadoOferta.SELECCIONADA
+    )
     return viaje
 
 
@@ -87,7 +104,7 @@ def limpiar_viajes_solicitados_huerfanos(
     actualizados: list[Viaje] = []
 
     for viaje in viajes:
-        if viaje.estado != "SOLICITADO" or viaje.fecha_hora_inicio is None:
+        if viaje.estado != EstadoViaje.SOLICITADO or viaje.fecha_hora_inicio is None:
             continue
         ahora_cmp = (
             datetime.now(viaje.fecha_hora_inicio.tzinfo)
@@ -95,7 +112,7 @@ def limpiar_viajes_solicitados_huerfanos(
             else datetime.now()
         )
         if (ahora_cmp - viaje.fecha_hora_inicio) > limite:
-            viaje.estado = "CANCELADO"
+            viaje.estado = EstadoViaje.CANCELADO.value
             viaje.precio_final = Decimal("0.00")
             viaje.fecha_hora_fin = (
                 ahora_cmp
@@ -125,7 +142,7 @@ def consultar_historial_usuario(db: Session, id_usuario: int) -> list[Viaje]:
 
 
 def listar_viajes_sistema(
-    db: Session, estado: Optional[str] = None
+    db: Session, estado: Optional[EstadoViaje | str] = None
 ) -> list[Viaje]:
     """Caso de Uso Administrador: Lista todos los viajes registrados en el sistema."""
     return viaje_repository.listar_todos_los_viajes(db, estado=estado)
@@ -141,18 +158,28 @@ def actualizar_estado_viaje(
     viaje = obtener_viaje(db, id_viaje)
 
     if datos.estado != viaje.estado and datos.estado not in TRANSICIONES_VIAJE.get(viaje.estado, set()):
+        estado_actual = (
+            viaje.estado.value
+            if isinstance(viaje.estado, EstadoViaje)
+            else viaje.estado
+        )
+        estado_nuevo = (
+            datos.estado.value
+            if isinstance(datos.estado, EstadoViaje)
+            else datos.estado
+        )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Transición de estado no permitida: {viaje.estado} -> {datos.estado}.",
+            detail=f"Transición de estado no permitida: {estado_actual} -> {estado_nuevo}.",
         )
 
-    if datos.estado == "COMPLETADO":
+    if datos.estado == EstadoViaje.COMPLETADO:
         if datos.fecha_hora_fin is None:
             datos.fecha_hora_fin = datetime.now()
         if datos.precio_final is None and viaje.oferta is not None:
             datos.precio_final = viaje.oferta.precio_estimado
 
-    elif datos.estado == "CANCELADO":
+    elif datos.estado == EstadoViaje.CANCELADO:
         if datos.fecha_hora_fin is None:
             datos.fecha_hora_fin = datetime.now()
         if datos.precio_final is None:
@@ -163,7 +190,7 @@ def actualizar_estado_viaje(
     )
 
     # Si el viaje se completó y aún no tiene comisión registrada, generarla automáticamente
-    if viaje_actualizado.estado == "COMPLETADO":
+    if viaje_actualizado.estado == EstadoViaje.COMPLETADO:
         comision_existente = comision_repository.obtener_comision_por_viaje(
             db, viaje_actualizado.id_viaje
         )
@@ -174,7 +201,7 @@ def actualizar_estado_viaje(
                 id_viaje=viaje_actualizado.id_viaje,
                 id_configuracion=config_activa.id_configuracion,
                 porcentaje_aplicado=config_activa.porcentaje,
-                estado="GENERADA",
+                estado=EstadoComision.GENERADA,
             )
 
     return viaje_actualizado

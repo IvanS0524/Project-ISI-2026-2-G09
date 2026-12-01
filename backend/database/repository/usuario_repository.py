@@ -2,6 +2,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from backend.models.enums import EstadoUsuario
 from backend.models.usuario import Rol, Usuario
 from backend.schemas.usuario import UsuarioActualizar, UsuarioCrear
 
@@ -20,14 +21,17 @@ def obtener_por_correo(db: Session, correo: str) -> Optional[Usuario]:
 def listar_usuarios(
     db: Session,
     id_rol: Optional[int] = None,
-    estado: Optional[str] = None,
+    estado: Optional[EstadoUsuario | str] = None,
 ) -> list[Usuario]:
     """Lista todos los usuarios registrados ordenados por ID (para el Administrador)."""
     consulta = db.query(Usuario)
     if id_rol is not None:
         consulta = consulta.filter(Usuario.id_rol == id_rol)
     if estado is not None:
-        consulta = consulta.filter(Usuario.estado == estado.strip().upper())
+        estado_valor = (
+            estado.value if isinstance(estado, EstadoUsuario) else estado.strip().upper()
+        )
+        consulta = consulta.filter(Usuario.estado == estado_valor)
     return consulta.order_by(Usuario.id_usuario.asc()).all()
 
 def crear_usuario(
@@ -61,10 +65,12 @@ def actualizar_usuario(
 
 
 def actualizar_estado_usuario(
-    db: Session, usuario_db: Usuario, nuevo_estado: str
+    db: Session, usuario_db: Usuario, nuevo_estado: EstadoUsuario | str
 ) -> Usuario:
     """Actualiza el estado de un usuario ('ACTIVO', 'INACTIVO', 'SUSPENDIDO')."""
-    usuario_db.estado = nuevo_estado
+    usuario_db.estado = (
+        nuevo_estado.value if isinstance(nuevo_estado, EstadoUsuario) else nuevo_estado
+    )
     db.commit()
     db.refresh(usuario_db)
     return usuario_db

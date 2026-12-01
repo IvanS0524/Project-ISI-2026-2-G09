@@ -1,9 +1,11 @@
 from datetime import datetime
+from enum import Enum
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
 from backend.models.busqueda import Busqueda, Oferta
+from backend.models.enums import EstadoViaje
 from backend.models.viaje import Viaje
 from backend.schemas.viaje import ViajeActualizarEstado, ViajeCrear
 
@@ -31,25 +33,29 @@ def listar_viajes_por_usuario(db: Session, id_usuario: int) -> list[Viaje]:
 
 
 def listar_todos_los_viajes(
-    db: Session, estado: Optional[str] = None
+    db: Session, estado: Optional[EstadoViaje | str] = None
 ) -> list[Viaje]:
     """Lista todos los viajes del sistema ordenados del más reciente al más antiguo (Administrador)."""
     consulta = db.query(Viaje)
     if estado is not None:
-        consulta = consulta.filter(Viaje.estado == estado.strip().upper())
+        estado_valor = (
+            estado.value if isinstance(estado, EstadoViaje) else estado.strip().upper()
+        )
+        consulta = consulta.filter(Viaje.estado == estado_valor)
     return consulta.order_by(Viaje.id_viaje.desc()).all()
 
 
 def crear_viaje(
     db: Session,
     datos: ViajeCrear,
-    estado: str = "SOLICITADO",
+    estado: EstadoViaje | str = EstadoViaje.SOLICITADO.value,
     fecha_hora_inicio: Optional[datetime] = None,
 ) -> Viaje:
     """Registra un nuevo viaje a partir de la oferta seleccionada (DSS05P)."""
+    estado_valor = estado.value if isinstance(estado, EstadoViaje) else estado
     nuevo_viaje = Viaje(
         id_oferta=datos.id_oferta,
-        estado=estado,
+        estado=estado_valor,
         fecha_hora_inicio=fecha_hora_inicio,
     )
     db.add(nuevo_viaje)
@@ -64,6 +70,8 @@ def actualizar_estado_viaje(
     """Actualiza el estado, fechas y precio final de un viaje existente."""
     campos = datos.model_dump(exclude_unset=True)
     for campo, valor in campos.items():
+        if isinstance(valor, Enum):
+            valor = valor.value
         setattr(viaje_db, campo, valor)
 
     db.commit()

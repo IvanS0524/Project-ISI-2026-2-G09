@@ -14,6 +14,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from backend.database.repository import usuario_repository
+from backend.models.enums import EstadoUsuario
 from backend.models.usuario import Usuario
 from backend.schemas.usuario import (
     UsuarioActualizar,
@@ -85,10 +86,15 @@ def autenticar_usuario(db: Session, credenciales: UsuarioLogin) -> Usuario:
             detail="Correo o contraseña incorrectos.",
         )
 
-    if usuario.estado != "ACTIVO":
+    if usuario.estado != EstadoUsuario.ACTIVO:
+        estado_actual = (
+            usuario.estado.value
+            if isinstance(usuario.estado, EstadoUsuario)
+            else usuario.estado
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"La cuenta del usuario se encuentra en estado {usuario.estado}.",
+            detail=f"La cuenta del usuario se encuentra en estado {estado_actual}.",
         )
 
     return usuario
@@ -116,7 +122,7 @@ def actualizar_perfil_usuario(
 def listar_todos_los_usuarios(
     db: Session,
     id_rol: Optional[int] = None,
-    estado: Optional[str] = None,
+    estado: Optional[EstadoUsuario | str] = None,
 ) -> list[Usuario]:
     """Caso de Uso Administrador: Lista los usuarios registrados con filtros opcionales."""
     return usuario_repository.listar_usuarios(db, id_rol=id_rol, estado=estado)
@@ -214,10 +220,15 @@ def autenticar_con_google(db: Session, id_token: str) -> Usuario:
 
     existente = usuario_repository.obtener_por_correo(db, correo)
     if existente:
-        if existente.estado != "ACTIVO":
+        if existente.estado != EstadoUsuario.ACTIVO:
+            estado_actual = (
+                existente.estado.value
+                if isinstance(existente.estado, EstadoUsuario)
+                else existente.estado
+            )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"La cuenta del usuario se encuentra en estado {existente.estado}.",
+                detail=f"La cuenta del usuario se encuentra en estado {estado_actual}.",
             )
         return existente
 
@@ -256,10 +267,15 @@ def solicitar_recuperacion_contrasena(db: Session, correo: str) -> dict[str, Any
             detail="No existe ninguna cuenta registrada con ese correo electrónico.",
         )
 
-    if usuario.estado != "ACTIVO":
+    if usuario.estado != EstadoUsuario.ACTIVO:
+        estado_actual = (
+            usuario.estado.value
+            if isinstance(usuario.estado, EstadoUsuario)
+            else usuario.estado
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"La cuenta del usuario se encuentra en estado {usuario.estado}.",
+            detail=f"La cuenta del usuario se encuentra en estado {estado_actual}.",
         )
 
     codigo = f"{secrets.randbelow(1000000):06d}"
@@ -347,11 +363,16 @@ def confirmar_recuperacion_contrasena(
             detail="No existe ninguna cuenta registrada con ese correo electrónico.",
         )
 
-    if usuario.estado != "ACTIVO":
+    if usuario.estado != EstadoUsuario.ACTIVO:
         _CODIGOS_RECUPERACION.pop(correo_norm, None)
+        estado_actual = (
+            usuario.estado.value
+            if isinstance(usuario.estado, EstadoUsuario)
+            else usuario.estado
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"La cuenta del usuario se encuentra en estado {usuario.estado}.",
+            detail=f"La cuenta del usuario se encuentra en estado {estado_actual}.",
         )
 
     nuevo_hash = _encriptar_contrasena(nueva_contrasena)

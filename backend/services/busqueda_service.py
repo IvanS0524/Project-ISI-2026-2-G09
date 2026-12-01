@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from backend.services.s3_service import descargar_barrios_desde_s3
 from backend.database.repository import busqueda_repository, usuario_repository
 from backend.models.busqueda import Busqueda, Oferta
+from backend.models.enums import EstadoBusqueda, EstadoOferta
 from backend.schemas.busqueda import BusquedaCrear
 
 RUTA_BARRIOS_JSON = (
@@ -294,7 +295,7 @@ def ejecutar_busqueda_unificada(db: Session, datos: BusquedaCrear) -> Busqueda:
 
     # 1. Crear el registro de búsqueda en estado 'PROCESANDO'
     busqueda = busqueda_repository.crear_busqueda(
-        db, datos, estado="PROCESANDO"
+        db, datos, estado=EstadoBusqueda.PROCESANDO
     )
 
     # 2. Consultar plataformas activas, conductores y vehículos en PostgreSQL
@@ -304,7 +305,7 @@ def ejecutar_busqueda_unificada(db: Session, datos: BusquedaCrear) -> Busqueda:
 
     if not plataformas or not conductores or not vehiculos:
         return busqueda_repository.actualizar_estado_busqueda(
-            db, busqueda, "SIN_RESULTADOS"
+            db, busqueda, EstadoBusqueda.SIN_RESULTADOS
         )
 
     # 3. Calcular distancia real usando coordenadas exactas o Búsqueda Binaria sobre Cartagena
@@ -351,12 +352,12 @@ def ejecutar_busqueda_unificada(db: Session, datos: BusquedaCrear) -> Busqueda:
             precio_estimado=precio_cop,
             tiempo_estimado=tiempo_est,
             distancia=distancia_km,
-            estado="DISPONIBLE",
+            estado=EstadoOferta.DISPONIBLE,
         )
 
     # 4. Marcar búsqueda como COMPLETADA y ordenar las ofertas con el algoritmo multicriterio
     busqueda = busqueda_repository.actualizar_estado_busqueda(
-        db, busqueda, "COMPLETADA"
+        db, busqueda, EstadoBusqueda.COMPLETADA
     )
     busqueda.ofertas.sort(key=_calcular_puntaje_recomendacion)
     return busqueda
