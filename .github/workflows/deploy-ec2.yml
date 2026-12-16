@@ -1,0 +1,31 @@
+name: CD - Deploy Backend to AWS EC2
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'backend/**'
+  workflow_dispatch:
+
+jobs:
+  deploy-ec2:
+    name: Update Docker Container on EC2
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Conectar por SSH a EC2 y actualizar contenedor
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ec2-user
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            set -e
+            cd ~/ISI-2026-2-G09
+            git fetch origin main
+            git checkout main
+            git pull origin main
+            sudo docker rm -f unixdriver-api || true
+            sudo docker build -f backend/Dockerfile -t unixdriver-backend .
+            sudo docker run -d --name unixdriver-api --restart always -p 8000:8000 --env-file backend/.env unixdriver-backend
+            sudo docker ps
