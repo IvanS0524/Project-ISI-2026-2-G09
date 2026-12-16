@@ -11,7 +11,7 @@ jobs:
     name: Backend Pytest
     runs-on: ubuntu-latest
     env:
-      DATABASE_URL: sqlite:///:memory:
+      DATABASE_URL: "sqlite:///:memory:"
       USE_RDS_IAM: "false"
     steps:
       - uses: actions/checkout@v4
