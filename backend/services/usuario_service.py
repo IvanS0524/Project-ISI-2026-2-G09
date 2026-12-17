@@ -14,7 +14,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from backend.database.repository import usuario_repository
-from backend.models.enums import EstadoUsuario
+from backend.models.enums import EstadoUsuario, RolId
 from backend.models.usuario import Usuario
 from backend.schemas.usuario import (
     UsuarioActualizar,
@@ -70,7 +70,15 @@ def registrar_usuario(db: Session, datos: UsuarioCrear) -> Usuario:
 
     datos.correo = datos.correo.strip().lower()
     contrasena_hash = _encriptar_contrasena(datos.contrasena)
-    return usuario_repository.crear_usuario(db, datos, contrasena_hash)
+    return usuario_repository.crear_usuario(
+        db,
+        nombre=datos.nombre,
+        correo=datos.correo,
+        contrasena_hash=contrasena_hash,
+        id_rol=datos.id_rol,
+        telefono=datos.telefono,
+        fecha_nacimiento=datos.fecha_nacimiento,
+    )
 
 
 def autenticar_usuario(db: Session, credenciales: UsuarioLogin) -> Usuario:
@@ -116,7 +124,8 @@ def actualizar_perfil_usuario(
 ) -> Usuario:
     """Caso de Uso DSS03P: Actualiza los datos básicos del perfil del usuario."""
     usuario = obtener_perfil_usuario(db, id_usuario)
-    return usuario_repository.actualizar_usuario(db, usuario, datos)
+    campos = datos.model_dump(exclude_unset=True)
+    return usuario_repository.actualizar_usuario(db, usuario, campos)
 
 
 def listar_todos_los_usuarios(
@@ -243,15 +252,15 @@ def autenticar_con_google(db: Session, id_token: str) -> Usuario:
 
     clave_aleatoria = secrets.token_urlsafe(24)
     contrasena_hash = _encriptar_contrasena(clave_aleatoria)
-    datos_nuevo = UsuarioCrear(
+    return usuario_repository.crear_usuario(
+        db,
         nombre=nombre_limpio,
         correo=correo,
-        contrasena=clave_aleatoria,
+        contrasena_hash=contrasena_hash,
+        id_rol=int(RolId.PASAJERO),
         telefono=None,
         fecha_nacimiento=None,
-        id_rol=1,
     )
-    return usuario_repository.crear_usuario(db, datos_nuevo, contrasena_hash)
 
 
 def solicitar_recuperacion_contrasena(db: Session, correo: str) -> dict[str, Any]:
