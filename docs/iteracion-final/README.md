@@ -12,8 +12,8 @@ Entregar el producto completo **UniX Driver** en producción académica, integra
 
 ## 1. Integración Móvil–AWS y Sincronización de Entorno (`mobile/unix-driver-7.2/`)
 
-- **Cliente HTTP centralizado (`www/js/apiService.js`):** Gestiona todas las peticiones REST (`login`, `registro`, `obtenerPerfil`, `actualizarPerfil`, `obtenerBarrios`, `resolverLugar`, `buscarOfertas`, `solicitarViaje`, `actualizarEstadoViaje`, `obtenerHistorialViajes` y operaciones administrativas) con control de *timeout* y cancelación mediante `AbortController`.
-- **Inyección dinámica de entorno (`npm run env:sync`):** El script `tools/sync-env.js` lee la variable `UNIX_API_URL` desde `mobile/unix-driver-7.2/.env` y genera `www/config/api-env.js` antes de empaquetar o sincronizar Android, evitando quemar direcciones IP sensibles o credenciales en el código fuente.
+- **Cliente HTTP centralizado y JWT (`www/js/apiService.js`):** Gestiona todas las peticiones REST (`login`, `registro`, `loginConGoogle`, `obtenerPerfil`, `actualizarPerfil`, `obtenerBarrios`, `resolverLugar`, `buscarOfertas`, `solicitarViaje`, `actualizarEstadoViaje`, `obtenerHistorialViajes` y operaciones administrativas), adjunta `Authorization: Bearer <token>` con manejo automático de `401 Unauthorized` y control de *timeout* mediante `AbortController`.
+- **Inyección dinámica de entorno (`npm run env:sync`):** El script `tools/sync-env.js` lee las variables `UNIX_API_BASE_URL` y `UNIX_GOOGLE_CLIENT_ID` desde `mobile/unix-driver-7.2/.env` y genera `www/config/api-env.js` antes de empaquetar o sincronizar Android, evitando quemar direcciones IP o *Client IDs* en el código fuente.
 - **Eliminación de simulaciones offline y limpieza de proyecto:** Se retiraron archivos obsoletos, plantillas de prueba antiguas, configuradores manuales de tarifas locales y modos simulados de autenticación o cotización; cada flujo del pasajero opera directamente contra el backend en AWS y el catálogo oficial de 212 barrios en S3.
 
 ---
@@ -35,7 +35,7 @@ Entregar el producto completo **UniX Driver** en producción académica, integra
 Cuando un usuario con `id_rol === 2` (rol `ADMINISTRADOR`) inicia sesión desde la pantalla principal de Login (sin opción pública de autorregistro), la aplicación oculta la interfaz de pasajero y activa el **Panel de Administrador** (`#adminAppView`, `www/js/admin.js`):
 
 - **Pestaña `Panel`:** Tarjetas KPI calculadas en vivo desde la API (*Pasajeros activos*, *Viajes finalizados*, *Comisión vigente* e *Ingresos por comisión*), accesos rápidos y viajes recientes.
-- **Pestaña `Usuarios` (*Data Masking* — Ley 1581 de 2012):** Buscador por nombre/correo, chips de filtro (`Todos`, `Activos`, `Inactivos`), cambio de estado en vivo (`PATCH /usuarios/{id}/estado`) y **enmascaramiento por defecto** de correo (`enmascararCorreo`, ej. `car•••@dominio`) y teléfono (`enmascararTelefono`, ej. `300 •••• 67`) con botón de ícono de ojo para revelar puntualmente el contacto de un usuario sin exponer a los demás.
+- **Pestaña `Usuarios` (*Data Masking* — Ley 1581 de 2012):** Buscador por nombre/correo, chips de filtro (`Todos`, `Activos`, `Inactivos`, `Suspendidos`), cambio de estado en vivo (`PATCH /usuarios/{id}/estado`) y **enmascaramiento por defecto** de correo (`enmascararCorreo`, ej. `car•••@dominio`) y teléfono (`enmascararTelefono`, ej. `300 •••• 67`) con botón de ícono de ojo para revelar puntualmente el contacto de un usuario sin exponer a los demás.
 - **Pestaña `Comisión`:**
   - Formulario para actualizar la tasa vigente (`POST /comisiones/configuracion`) con simulador en tiempo real sobre una tarifa ejemplo.
   - **Activación en un clic** (`btn-activar-config`) de cualquier regla histórica desde `GET /comisiones/configuracion/historial`.
@@ -57,8 +57,8 @@ Para permitir al pasajero buscar hoteles, restaurantes, monumentos o direcciones
   4. **Caché LRU en memoria:** Evita llamadas repetidas para consultas equivalentes y retorna `[]` de forma segura ante consultas menores a 3 caracteres o fallos externos.
 - **Autocompletado híbrido automático en móvil (`www/js/destinos.js` y `www/js/origen.js`):**
   - Filtrado local instantáneo (0 ms) sobre los lugares verificados y los 212 barrios sincronizados desde S3.
-  - Cuando una consulta de 4 o más caracteres no arroja coincidencias locales suficientes, dispara automáticamente tras **500 ms** de pausa el estado discreto `"Buscando en Cartagena..."` (sin botones ni menciones a IA) y agrega las ubicaciones devueltas directamente como resultados seleccionables con cancelación automática (`AbortController`) de peticiones obsoletas.
-- **Cálculo preciso por coordenadas exactas (`POST /busquedas/`):** `BusquedaCrear` acepta `origen_lat`, `origen_lon`, `destino_lat` y `destino_lon` opcionales, y `obtener_distancia_trayecto_cartagena()` prioriza esas coordenadas exactas manteniendo total retrocompatibilidad con búsquedas solo por nombre de barrio.
+  - Cuando una consulta de `3` o más caracteres no arroja coincidencias locales suficientes, dispara automáticamente tras **500 ms** de pausa el estado discreto `"Buscando en Cartagena..."` (sin botones ni menciones a IA) y agrega las ubicaciones devueltas directamente como resultados seleccionables con cancelación automática (`AbortController`) de peticiones obsoletas.
+- **Cálculo preciso por coordenadas exactas y vehículo (`POST /busquedas/`):** `BusquedaCrear` acepta `origen_lat`, `origen_lon`, `destino_lat`, `destino_lon` y `tipo_vehiculo` (`CARRO` | `MOTO`), y `obtener_distancia_trayecto_cartagena()` prioriza esas coordenadas exactas manteniendo retrocompatibilidad con búsquedas solo por nombre de barrio.
 
 ---
 
@@ -66,9 +66,9 @@ Para permitir al pasajero buscar hoteles, restaurantes, monumentos o direcciones
 
 | Suite / Entregable | Comando Ejecutado | Resultado Verificado |
 | :--- | :--- | :--- |
-| **Backend (Unitarias + AWS S3/RDS + Lugares IA)** | `python -m pytest -v` | **9/9 PASS** (`tests/test_backend_aws.py`) |
-| **App Móvil — Tarifas, Auth, Catálogo y Buscador Híbrido** | `npm test` (`tests/test-v71.mjs`) | **60/60 PASS** (0 errores JS) |
-| **App Móvil — Flujos UI, Panel Admin, Data Masking e Historial Aislado** | `npm test` (`tests/test-boton.mjs`) | **59/59 PASS** (0 errores JS) |
+| **Backend (`test_backend_aws.py`, `test_backend.py`, `test_enums.py`, `test_http_api.py`)** | `python -m pytest -v` | **40/40 PASS** (unitarias, JWT/RBAC, Enums, `TestClient` e integración AWS) |
+| **App Móvil — Tarifas, Auth, Catálogo y Buscador Híbrido** | `npm test` (`tests/test-v71.mjs`) | **73/73 PASS** (0 errores JS) |
+| **App Móvil — Flujos UI, Panel Admin, Data Masking e Historial Aislado** | `npm test` (`tests/test-boton.mjs`) | **95/95 PASS** (0 errores JS) |
 | **Bundle Web y Sincronización Capacitor** | `npm run build:web` · `npm run sync` | Bundle único (`UniX-Driver.html`) y assets Android actualizados |
 | **Instalador Android (APK)** | `.\android\gradlew.bat assembleDebug` | APK generado en `mobile/unix-driver-7.2/android/app/build/outputs/apk/debug/app-debug.apk` |
 
@@ -88,5 +88,5 @@ Para permitir al pasajero buscar hoteles, restaurantes, monumentos o direcciones
 - [x] Rediseño visual adaptativo y aislamiento estricto de historial por usuario.
 - [x] Panel de Administrador completo con *Data Masking* (Ley 1581 de 2012), gestión de comisiones y reportes.
 - [x] Buscador híbrido automático (`Gemini API + Nominatim + S3`) y cotización por coordenadas exactas.
-- [x] Suite de pruebas aprobada (`9/9` backend, `60/60` + `59/59` mobile) y APK Android generado.
+- [x] Suite de pruebas aprobada (`40/40` backend, `73/73` + `95/95` mobile) y APK Android generado.
 - [x] Manual de Usuario publicado en `MANUAL_USUARIO.md`.

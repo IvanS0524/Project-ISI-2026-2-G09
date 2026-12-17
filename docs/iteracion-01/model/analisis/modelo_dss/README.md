@@ -52,7 +52,7 @@ búsqueda unificada.
 
 
 ```text
-model_dss/
+modelo_dss/
 ├── Administrador/
 │   ├── dss1.puml   # DSS01A: Iniciar Sesión Administrador
 │   ├── dss2.puml   # DSS02A: Gestionar Usuarios

@@ -19,10 +19,10 @@ El sistema cubre dos perspectivas principales:
 | Capa | Tecnologías y Servicios Implementados |
 | :--- | :--- |
 | **Base de Datos Relacional** | **PostgreSQL 16** en **Amazon RDS** (esquema de **10 tablas** en Tercera Forma Normal — 3FN, restricciones `CHECK`, relaciones `1:1` controladas, soporte SSL y autenticación por contraseña o token **AWS IAM**). |
-| **Backend API REST** | **Python 3.11**, **FastAPI**, **SQLAlchemy 2.0** (ORM declarativo + patrón *Repository*), **Pydantic v2** (`@computed_field`) y **Uvicorn**, contenerizado con **Docker** sobre **Amazon EC2**. |
-| **Almacenamiento Cloud y Búsqueda de Lugares** | **Amazon S3** (`boto3`) para el catálogo oficial de **212 barrios de Cartagena** (caché en RAM con `@lru_cache` y fallback local JSON) + resolución inteligente de sitios turísticos y direcciones mediante **Gemini API** (`gemini-2.5-flash`) + **Nominatim (OpenStreetMap)** + **S3**. |
+| **Backend API REST** | **Python 3.11**, **FastAPI**, **SQLAlchemy 2.0** (ORM declarativo + patrón *Repository*), **Pydantic v2** (`@computed_field`), **PyJWT (`HS256`) + bcrypt** y **Uvicorn**, contenerizado con **Docker** sobre **Amazon EC2**. |
+| **Almacenamiento Cloud y Búsqueda de Lugares** | **Amazon S3** (`boto3`) para el catálogo oficial de **212 barrios de Cartagena** (caché en RAM con `@lru_cache` y fallback local JSON) + resolución inteligente de sitios turísticos y direcciones mediante **Gemini API** (`gemini-flash-lite-latest`) + **Nominatim (OpenStreetMap)** + **S3**. |
 | **Aplicación Móvil y Web** | **Capacitor 7** (Android APK), **HTML5 / CSS3** (*layout* adaptativo `100dvh` y pantallas 20:9), **JavaScript ES6** modular, **Leaflet** + **OSRM** para mapas y rutas viales reales. |
-| **Calidad y Pruebas** | **pytest** (`TestClient` e integración con AWS S3 / RDS) en backend y **JSDOM / Node.js** (`test-v71.mjs` y `test-boton.mjs`) en la aplicación móvil. |
+| **Calidad y Pruebas** | **pytest** (`40` pruebas: reglas de negocio, `Enum`, seguridad JWT/RBAC, `TestClient` HTTP e integración AWS S3/RDS) en backend y **JSDOM / Node.js** (`test-v71.mjs` + `test-boton.mjs`, `168` aserciones) en móvil. |
 
 ---
 
@@ -53,8 +53,10 @@ flowchart LR
 | **Iteración 01** | Análisis funcional, actores, casos de uso (`DSS01P`–`DSS06P`, `DSS01A`–`DSS04A`), modelo de dominio, diagrama de clases, modelo E-R y diagramas de secuencia de diseño en PlantUML. | [iteracion-01/README.md](iteracion-01/README.md) |
 | **Iteración 02** | Diseño e implementación de la base de datos relacional en PostgreSQL (`10` tablas en 3FN), evolución del prototipo móvil con el catálogo de 212 barrios de Cartagena y despliegue estático inicial. | [iteracion-02/README.md](iteracion-02/README.md) |
 | **Iteración 03** | Implementación del Backend API REST en capas con FastAPI/SQLAlchemy, algoritmos geodésicos y multicriterio, despliegue en AWS (EC2, RDS, S3, Docker) y pruebas `pytest`. | [iteracion-03/README.md](iteracion-03/README.md) |
-| **Iteración Final** | Integración completa Móvil–AWS, rediseño UI/UX, Panel de Administrador (Habeas Data), buscador híbrido (Gemini + Nominatim + S3) y compilación del APK. | [iteracion-final/README.md](iteracion-final/README.md) |
+| **Iteración Final** | Integración completa Móvil–AWS, rediseño UI/UX, Panel de Administrador (Habeas Data), buscador híbrido (Gemini + Nominatim + S3), endurecimiento JWT/RBAC y compilación del APK. | [iteracion-final/README.md](iteracion-final/README.md) |
 | **Manual de Usuario** | Guía operativa paso a paso para los roles **Pasajero** y **Administrador**, requisitos, instalación del APK y solución de problemas frecuentes. | [iteracion-final/MANUAL_USUARIO.md](iteracion-final/MANUAL_USUARIO.md) |
+
+> **Nota sobre artefactos históricos de Iteración 01:** Los documentos y diagramas dentro de `docs/iteracion-01/` (como modelos DSS y diagramas de secuencia iniciales) conservan la línea base histórica de diseño de esa etapa. El estado técnico definitivo del sistema está documentado en [`iteracion-final/README.md`](iteracion-final/README.md) y en los `README.md` específicos de cada módulo (`backend/`, `database/`, `frontend/`, `mobile/unix-driver-7.2/` y `tests/`).
 
 ### Documentación Técnica Complementaria
 - **Esquema y scripts SQL de base de datos:** [database/README.md](../database/README.md)

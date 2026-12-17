@@ -1,8 +1,8 @@
-# UniX Driver · Cartagena — Aplicación Móvil Conectada a AWS REST API (v7.2)
+# UniX Driver · Cartagena — Aplicación Móvil Android (v1.0.0)
 
-Aplicación móvil híbrida para Android (**Capacitor 7 + HTML5/CSS3/ES6**) del proyecto **UniX Driver**, integrada con el backend **FastAPI en AWS EC2**, **Amazon RDS (PostgreSQL 16)**, **Amazon S3** y resolución híbrida de lugares (**Gemini API + Nominatim**) para comparar en tiempo real ofertas simuladas sobre **Uber**, **DiDi** e **inDrive** en Cartagena de Indias.
+Aplicación móvil híbrida para Android (**Capacitor 7 + HTML5/CSS3/ES6**) de **UniX Driver**, integrada con el backend **FastAPI en AWS EC2**, **Amazon RDS (PostgreSQL 16)**, **Amazon S3** y resolución híbrida de lugares (**Gemini API + Nominatim**) para comparar en tiempo real tarifas estimadas de **Uber**, **DiDi** e **inDrive** en Cartagena de Indias.
 
-> **Nota sobre proveedores:** **Uber**, **DiDi** e **inDrive** operan como **proveedores simulados** dentro del prototipo académico para fines comparativos; no existen integraciones comerciales directas con sus APIs privadas.
+> **Nota sobre plataformas:** **Uber**, **DiDi** e **inDrive** operan mediante perfiles comparativos estimados dentro de **UniX Driver**; no existen integraciones comerciales directas con sus APIs privadas.
 
 ---
 
@@ -46,17 +46,17 @@ flowchart LR
 
 ## 2. Arquitectura Interna y Funcionalidades Recientes
 
-### 2.1. Cliente HTTP Centralizado e Inyección Dinámica desde `.env` (`www/js/apiService.js` y `tools/sync-env.js`)
-- [`www/js/apiService.js`](www/js/apiService.js) centraliza todas las llamadas REST bajo `window.apiService` y prioriza `window.UNIX_API_URL`, eliminando IPs públicas quemadas en el código versionado.
-- [`tools/sync-env.js`](tools/sync-env.js) lee `UNIX_API_BASE_URL` y `UNIX_GOOGLE_CLIENT_ID` desde `mobile/unix-driver-7.2/.env` (usando `http://localhost:8000` si no existe `.env`) y genera automáticamente [`www/config/api-env.js`](www/config/api-env.js).
+### 2.1. Cliente HTTP Centralizado, JWT e Inyección Dinámica desde `.env` (`www/js/apiService.js` y `tools/sync-env.js`)
+- [`www/js/apiService.js`](www/js/apiService.js) centraliza todas las llamadas REST bajo `window.apiService`, adjunta automáticamente `Authorization: Bearer <token>` (con cierre de sesión limpio ante respuestas `401 Unauthorized`) y prioriza `window.UNIX_API_URL`.
+- [`tools/sync-env.js`](tools/sync-env.js) lee `UNIX_API_BASE_URL` y `UNIX_GOOGLE_CLIENT_ID` desde `mobile/unix-driver-7.2/.env` (usando `http://localhost:8000` si no existe `.env`) y regenera `www/config/api-env.js` (archivo autogenerado y excluido en `.gitignore`).
 - Control de timeouts mediante `AbortController` (`7000 ms` por defecto, extendido a `10000–12000 ms` en autenticación Google y recuperación por correo).
 
-### 2.2. Autenticación Real: RDS, Google OAuth 2.0 Nativo/Web y Recuperación vía Brevo (`www/js/auth.js`, `www/js/boot.js`)
-- **Correo y contraseña:** `AUTH.registrar` y `AUTH.ingresar` consumen `POST /usuarios/registro` y `POST /usuarios/login`, validando `id_usuario` y `id_rol` desde Amazon RDS.
+### 2.2. Autenticación Real: RDS + JWT, Google OAuth 2.0 Nativo/Web y Recuperación vía Brevo (`www/js/auth.js`, `www/js/boot.js`)
+- **Correo y contraseña:** `AUTH.registrar` y `AUTH.ingresar` consumen `POST /usuarios/registro` y `POST /usuarios/login`, validando `id_usuario` y `id_rol` desde Amazon RDS y persistiendo el `access_token` JWT en `apiService`. La eliminación/desactivación de cuenta (`#btnDeleteAccount`) invoca `PATCH /usuarios/{id}/estado` con `INACTIVO` antes de limpiar la sesión local.
 - **Google Sign-In dual (APK Nativo vs. Web):**
   - En **Android nativo (APK)** (`window.Capacitor.isNativePlatform()`), utiliza el plugin `@capgo/capacitor-social-login` (Credential Manager, configurado en `MainActivity.java`) enviando el `idToken` a `POST /usuarios/auth/google` sin abrir popups ni iframes web.
   - En **navegador Web (PC)**, renderiza el botón oficial de Google Identity Services (`gsi/client`).
-- **Recuperación de contraseña:** `AUTH.solicitarCodigo` y `AUTH.cambiarConCodigo` invocan `POST /usuarios/recuperar/solicitar` y `POST /usuarios/recuperar/confirmar` con código de 6 dígitos enviado por correo vía Brevo, propagando los mensajes de error exactos del backend (`detail`) en la interfaz.
+- **Recuperación de contraseña:** `AUTH.solicitarCodigo` y `AUTH.cambiarConCodigo` invocan `POST /usuarios/recuperar/solicitar` y `POST /usuarios/recuperar/confirmar` con código de 6 dígitos enviado por correo vía Brevo, propagando los mensajes exactos del backend en la interfaz.
 
 ### 2.3. Origen Dinámico sin Valor Fijo Predeterminado (`www/js/origen.js`, `www/js/state.js`, `www/js/flows.js`, `www/js/boot.js`)
 - La aplicación **no precarga** un punto fijo por defecto (`origenSugerido: null` en [`www/config/tarifas.js`](www/config/tarifas.js)).
@@ -66,8 +66,8 @@ flowchart LR
 
 ### 2.4. Buscador Híbrido de Lugares y Coordenadas Exactas (`www/js/destinos.js`, `www/js/origen.js`)
 - Carga de inmediato **697 lugares locales verificados** ([`www/data/destinos.json`](www/data/destinos.json)) y sincroniza en segundo plano los **212 barrios oficiales de Cartagena** desde Amazon S3 (`GET /busquedas/barrios`).
-- Cuando la búsqueda local no encuentra coincidencias suficientes tras **~500 ms** de pausa, consulta automáticamente `GET /busquedas/resolver-lugar?q=...` (Gemini API + Nominatim + S3) con estado discreto (*"Buscando en Cartagena..."*).
-- `FLOW.mostrarOfertas()` envía `origen_lat`, `origen_lon`, `destino_lat` y `destino_lon` exactos en `POST /busquedas/`, calculando la distancia vial en **Leaflet / OSRM** y mostrando ofertas de **Uber**, **DiDi** e **inDrive** (proveedores simulados) para **Moto** y **Carro**.
+- Cuando la búsqueda local no encuentra coincidencias suficientes (desde **3 caracteres**) tras **~500 ms** de pausa, consulta automáticamente `GET /busquedas/resolver-lugar?q=...` (Gemini API + Nominatim + S3) con estado discreto (*"Buscando en Cartagena..."*).
+- `FLOW.mostrarOfertas()` envía `origen_lat`, `origen_lon`, `destino_lat`, `destino_lon` y `tipo_vehiculo` (`CARRO` o `MOTO`) en `POST /busquedas/`, calculando la distancia vial en **Leaflet / OSRM** y mostrando ofertas ordenadas con el ranking multicriterio unificado (`50 % precio / 35 % ETA / 15 % calificación`).
 
 ### 2.5. Retorno Automático al Viaje Activo, Banner Flotante y Política No-Show (`www/js/ui.js`, `www/js/flows.js`, `www/js/state.js`)
 - **`UI.pantallaPorEstadoViaje()` y Banner Flotante (`#activeTripBanner`):** Al navegar a otras pestañas durante un viaje activo (`ASIGNADO`, `EN_CAMINO`, `LLEGO`, `EN_CURSO`, `COMPLETADO`), aparece un banner persistente sobre la barra inferior (`z-index: 1050` con ajuste dinámico para área segura de Android) y el botón *Inicio* retorna directamente a la pantalla del viaje activo.
@@ -80,9 +80,9 @@ flowchart LR
 ### 2.7. Panel de Administrador y *Data Masking* (`www/js/admin.js`)
 - Al autenticarse con `id_rol === 2`, se activa `#adminAppView` (`admin-mode`) con 4 pestañas:
   - **Panel:** 4 KPIs en tiempo real, accesos rápidos y lista de viajes recientes.
-  - **Usuarios:** Buscador por nombre o correo completo, chips de estado (`Todos`, `Activos`, `Inactivos`), enmascaramiento por defecto de correos y teléfonos bajo **Ley 1581 de 2012 (Habeas Data)** con botón ojo individual por tarjeta, y cambio de estado (`PATCH /usuarios/{id}/estado`).
+  - **Usuarios:** Buscador por nombre o correo completo, chips de estado (`Todos`, `Activos`, `Inactivos`, `Suspendidos`), enmascaramiento por defecto de correos y teléfonos bajo **Ley 1581 de 2012 (Habeas Data)** con botón ojo individual por tarjeta, y cambio de estado (`PATCH /usuarios/{id}/estado`).
   - **Comisión:** Tasa vigente, previsualización en vivo, actualización (`POST /comisiones/configuracion`), reactivación rápida desde historial (`GET /comisiones/configuracion/historial`) y listado completo de **Comisiones generadas por viaje** con minimización de datos (sin exponer origen/destino), filtros por plataforma (**Todas**, **Uber**, **DiDi**, **inDrive**) y ordenamiento (`recientes`, `precio_desc`, `precio_asc`).
-  - **Reportes:** Resumen operativo, desempeño por plataforma simulada y Top 5 destinos.
+  - **Reportes:** Resumen operativo, ingresos reales de `state.comisiones` (`monto_calculado`), desempeño por plataforma y Top 5 destinos.
 
 ### 2.8. Seguridad de Red en Android (`AndroidManifest.xml` y `network_security_config.xml`)
 - [`android/app/src/main/AndroidManifest.xml`](android/app/src/main/AndroidManifest.xml) declara permisos de red/GPS y `android:usesCleartextTraffic="true"`.
@@ -100,7 +100,7 @@ flowchart LR
 | **Perfil Usuario** | `GET / PUT /usuarios/{id_usuario}` | `obtenerPerfil()` · `actualizarPerfil()` | `ui.js`, `admin.js` |
 | **Barrios S3 (212)** | `GET /busquedas/barrios` | `obtenerBarrios(query)` | `destinos.js` |
 | **Buscador Híbrido** | `GET /busquedas/resolver-lugar?q=...` | `resolverLugar(query, signal)` | `destinos.js`, `origen.js` |
-| **Cotización Unificada** | `POST /busquedas/` | `buscarOfertas(origen, destino, idUsuario, coords)` | `flows.js` |
+| **Cotización Unificada** | `POST /busquedas/` | `buscarOfertas(origen, destino, idUsuario, coords, tipoVehiculo)` | `flows.js` |
 | **Solicitud de Viaje** | `POST /viajes/solicitar` | `solicitarViaje(idOferta)` | `flows.js` |
 | **Estados & Comisión** | `PATCH /viajes/{id_viaje}/estado` | `actualizarEstadoViaje(id, estado, precio)` | `flows.js` |
 | **Historial Pasajero** | `GET /viajes/usuario/{id_usuario}` | `obtenerHistorialViajes(idUsuario)` | `ui.js` |
@@ -113,7 +113,7 @@ flowchart LR
 
 ## 4. Configuración de Entorno (`.env`)
 
-1. Copie `.env.example` como `.env` dentro de `mobile/unix-driver-7.2/`:
+1. Copie `.env.example` como `.env` dentro de `mobile/unix-driver-7.2/` (contiene únicamente las 2 variables que consume la app):
    ```env
    UNIX_API_BASE_URL=http://<EC2_PUBLIC_IP>:8000
    UNIX_GOOGLE_CLIENT_ID=<TU_GOOGLE_WEB_CLIENT_ID>.apps.googleusercontent.com
@@ -130,7 +130,7 @@ flowchart LR
 
 ### Requisitos del Sistema
 - **Node.js** `20 LTS` o superior
-- **JDK 21** (requerido por Gradle `8.11` y el plugin `@capgo/capacitor-social-login`; en [`android/build.gradle`](android/build.gradle) se mantiene alineada la dependencia `androidx.browser:browser:1.8.0` para compatibilidad con `compileSdk 35` y AGP `8.7.2`)
+- **JDK 21** (requerido por Gradle `8.11.1` y el plugin `@capgo/capacitor-social-login`; en [`android/build.gradle`](android/build.gradle) se mantiene alineada la dependencia `androidx.browser:browser:1.8.0` para compatibilidad con `compileSdk 35` y AGP `8.7.2`)
 - **Android SDK** (`compileSdk 35` / `targetSdk 35` / `minSdk 23`)
 
 ### Comandos desde `mobile/unix-driver-7.2/`
@@ -193,8 +193,9 @@ mobile/unix-driver-7.2/
 │   │   └── boot.js                      # Arranque DOM, inicialización Google/GPS y botón Atrás nativo
 │   ├── img/                             # Logos de Uber, DiDi e inDrive
 │   └── vendor/                          # Dependencias empaquetadas locales (Leaflet)
-├── android/                             # Proyecto nativo Android (Capacitor 7 + Gradle 8.11)
+├── android/                             # Proyecto nativo Android (Capacitor 7 + Gradle 8.11.1)
 │   ├── build.gradle                     # Configuración global Gradle y alineación androidx.browser:browser:1.8.0
+│   ├── keystore.properties.example      # Plantilla para firma de release APK (copiar como android/keystore.properties)
 │   └── app/src/main/
 │       ├── AndroidManifest.xml          # Permisos de Internet, GPS y usesCleartextTraffic="true"
 │       ├── java/com/unixdriver/cartagena/MainActivity.java # Registro nativo SocialLogin (Google)
@@ -208,7 +209,6 @@ mobile/unix-driver-7.2/
 │   ├── test-v71.mjs
 │   └── test-boton.mjs
 ├── capacitor.config.json                # Configuración Capacitor 7 y plugins
-├── keystore.properties.example          # Plantilla para firma de release APK
-├── .env.example                         # Plantilla de variables de entorno
-└── package.json                         # Dependencias y scripts npm
+├── .env.example                         # Plantilla de variables de entorno (UNIX_API_BASE_URL, UNIX_GOOGLE_CLIENT_ID)
+└── package.json                         # Dependencias y scripts npm (v1.0.0)
 ```

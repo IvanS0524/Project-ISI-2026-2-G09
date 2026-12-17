@@ -7,12 +7,12 @@ Bienvenido a **UniX Driver**, la aplicación que te permite comparar tarifas, ti
 ## 1. Requisitos e Instalación
 
 ### 1.1. Requisitos Mínimos
-- **Dispositivo Android** (Android 8.0 o superior) o navegador web moderno (Chrome, Edge o Safari).
+- **Dispositivo Android** (Android 6.0 o superior, `minSdkVersion = 23`) o navegador web moderno (Chrome, Edge o Safari).
 - **Conexión activa a Internet** (Wi-Fi o datos móviles) para consultar tarifas, mapas y registrar viajes.
 - **Permiso de ubicación (GPS)** opcional, recomendado si deseas usar tu ubicación actual como punto de recogida.
 
 ### 1.2. Instalación en Android (archivo APK)
-1. Descarga o copia el archivo instalador **`app-debug.apk`** en tu teléfono Android.
+1. Descarga el archivo instalador **`UniX-Driver.apk`** desde la sección de descarga de la web oficial o en [GitHub Releases (`IvanS0524/Project-ISI-2026-2-G09`)](https://github.com/IvanS0524/Project-ISI-2026-2-G09/releases/latest/download/UniX-Driver.apk).
 2. Toca el archivo desde el administrador de archivos o notificaciones.
 3. Si Android solicita autorización para instalar aplicaciones de fuentes externas, activa la opción **"Permitir desde esta fuente"** para tu navegador o gestor de archivos.
 4. Presiona **Instalar** y luego **Abrir** para iniciar **UniX Driver**.
@@ -31,11 +31,14 @@ Al abrir la aplicación verás la pantalla de bienvenida **"¡Bienvenido de nuev
    - Toca la pestaña **Crear cuenta**.
    - Ingresa tu **Nombre completo**, **Correo electrónico**, **Contraseña** (mínimo 6 caracteres) y **Confirmar contraseña**.
    - Toca **Crear mi cuenta**. Verás una confirmación y volverás automáticamente a la pestaña de inicio de sesión.
-2. **Iniciar sesión:**
+2. **Iniciar sesión (correo o Google):**
    - En la pestaña **Iniciar sesión**, escribe tu **Correo electrónico** y tu **Contraseña** (puedes usar el ícono del ojo para ver lo que escribes y activar *"Recordar mis datos"*).
+   - También puedes tocar **Continuar con Google** para autenticarte mediante **Google OAuth 2.0** con tu cuenta de Google.
    - Toca **Iniciar sesión** para entrar a la pantalla principal de viajes.
-3. **Recuperar acceso:**
-   - Si olvidaste tu clave, selecciona **¿Olvidaste tu contraseña?**, escribe tu correo registrado, genera el código de verificación en pantalla e ingresa tu nueva contraseña.
+3. **Recuperar acceso por correo electrónico:**
+   - Si olvidaste tu clave, selecciona **¿Olvidaste tu contraseña?**, escribe tu correo registrado y solicita el código de verificación.
+   - Por seguridad, el sistema muestra una confirmación genérica (*"Si el correo está registrado, recibirás un código de 6 dígitos"*, con espera de `60 s` entre reenvíos) y envía el código vía **Brevo** a tu bandeja de entrada (nunca se muestra el código en pantalla).
+   - Ingresa el código de 6 dígitos recibido en tu correo junto con tu nueva contraseña para restablecer el acceso.
 
 ---
 
@@ -43,8 +46,8 @@ Al abrir la aplicación verás la pantalla de bienvenida **"¡Bienvenido de nuev
 En la pestaña **Inicio** verás el mapa de Cartagena en la parte superior y la tarjeta para planificar tu viaje:
 
 1. **Elegir el Origen:**
-   - Toca el recuadro **Origen** (por defecto sugiere *Universidad de Cartagena*).
-   - Puedes tocar **Usar mi ubicación actual** (GPS), elegir un origen frecuente o escribir el nombre de un barrio o lugar de Cartagena.
+   - Al entrar, si otorgaste permiso de ubicación (**GPS**), la aplicación detecta tu posición actual automáticamente; si no lo compartiste, verás el aviso *"Selecciona tu punto de origen"* (sin un origen fijo predeterminado).
+   - Toca el recuadro **Origen** para elegir **Usar mi ubicación actual** (GPS), seleccionar un origen frecuente o escribir el nombre de un barrio o sitio de Cartagena (desde `3` caracteres busca automáticamente lugares en la ciudad).
 2. **Elegir el Destino:**
    - Toca **¿A dónde vas?** (*Elige tu destino*).
    - Puedes filtrar por categoría (**Barrios de Cartagena**, hoteles, centros comerciales, restaurantes, clínicas, etc.) o escribir en el buscador.
@@ -65,21 +68,22 @@ En la pantalla de **Ofertas disponibles**:
 
 ---
 
-### 2.4. Solicitud, Seguimiento y Cancelación del Viaje
-1. **Conductor asignado:** Confirma el resumen del viaje, conductor, placa, tiempo estimado de llegada y tarifa, y continúa con el traslado.
+### 2.4. Solicitud, Seguimiento, Política No-Show y Cancelación del Viaje
+1. **Conductor asignado (confirmación en `60 s`):** Revisa el resumen del viaje, conductor, placa, tiempo estimado de llegada y tarifa, y confirma dentro de los primeros **60 segundos** (de lo contrario la solicitud se cancela automáticamente sin penalización).
 2. **Conductor en camino:** Verás el reloj de cuenta regresiva y el progreso de llegada hasta el punto de recogida.
-   - **Cancelar viaje:** Si necesitas cancelar antes de abordar o durante el servicio, toca el botón **Cancelar viaje**, elige un motivo de la lista (o selecciona *Otro motivo* para escribir el detalle) y confirma la cancelación.
-3. **Conductor ha llegado y Viaje en curso:** Cuando el conductor llegue al punto de origen, toca **Iniciar viaje**. Podrás observar la barra de progreso y la ruta en el mapa en tiempo real.
-4. **Cobro y Viaje Completado:** Al finalizar el recorrido verás el desglose de tarifa, comisión UniX y método de pago. Toca **Confirmar pago** para obtener el comprobante digital del trayecto (con número de folio, origen, destino, vehículo y total pagado) y regresar a **Inicio** cuando lo desees.
+   - **Cancelar viaje:** Si necesitas cancelar antes de abordar o durante el servicio, toca el botón **Cancelar viaje**, elige un motivo de la lista (o selecciona *Otro motivo* para escribir el detalle) y confirma la cancelación (las políticas de cancelación en *En camino* y *En curso* son consistentes en ambas vistas).
+3. **Conductor ha llegado y Política *No-Show* (`45 s`):** Cuando el conductor llegue al punto de recogida, dispones de **45 segundos** de cortesía para tocar **Iniciar viaje**. Si vence el tiempo sin abordar, el sistema aplica cancelación por inasistencia (*No-Show*) con recargo de **`$ 3.000 COP`**; al acumular **3 incidencias**, las nuevas solicitudes se bloquean temporalmente durante **5 minutos**.
+4. **Cobro y Viaje Completado:** Al finalizar el recorrido verás el desglose de tarifa, comisión UniX y método de pago. Toca **Confirmar pago** (la app registra el cierre en la nube antes de mostrar el comprobante) para obtener tu recibo digital del trayecto y regresar a **Inicio** cuando lo desees.
+
+> **Retorno automático al viaje activo:** Si cambias de pestaña mientras tienes un viaje en curso, aparecerá en la parte inferior el banner flotante **«Viaje activo»** (`Ver viaje`) y al tocar **Inicio** regresarás directo al seguimiento actual.
 
 ---
 
 ### 2.5. Consulta de Historial, Mi Perfil y pestaña Más
 En la barra de navegación inferior dispones de cuatro pestañas principales:
-- **Inicio:** Planificación y solicitud de nuevos viajes.
-- **Viaje:** Estado en tiempo real del viaje activo o resumen de tu **Último viaje** completado.
+- **Inicio:** Planificación, solicitud y seguimiento de tu viaje activo (además del acceso desde el banner flotante **Viaje activo** si te encuentras en otra pestaña).
 - **Historial:** Lista exclusiva de tus viajes realizados y cancelados (con filtro por estado e indicadores de viajes completados, cancelados y total facturado). Tu historial es estrictamente privado para tu cuenta y nunca se mezcla con el de otras cuentas que inicien sesión en el mismo teléfono.
-- **Perfil:** Muestra tus iniciales, fecha de registro, cantidad de **Viajes realizados** y un formulario para editar y guardar tu **Nombre completo**, **Teléfono** y **Fecha de nacimiento** (el correo no es editable por seguridad). Incluye también el botón **Cerrar sesión**.
+- **Perfil:** Muestra tus iniciales, fecha de registro, cantidad de **Viajes realizados**, un formulario para editar y guardar tu **Nombre completo**, **Teléfono** y **Fecha de nacimiento** (el correo no es editable por seguridad), la opción **Eliminar mi cuenta** (desactiva la cuenta en el servidor) y **Cerrar sesión**.
 - **Más:** Menú informativo con acceso directo a *Acerca de UniX Driver*, *Términos y condiciones*, *Ayuda y soporte* y *Cerrar sesión*.
 
 ---
@@ -98,7 +102,7 @@ Al ingresar como Administrador verás el tablero principal con cuatro indicadore
 Debajo cuentas con **Accesos rápidos** (*Usuarios*, *Comisión*, *Reportes*) y el listado de **Viajes recientes**. En la barra superior puedes tocar el ícono de **recargar** para refrescar datos en vivo, el ícono de **perfil** o el botón **Salir**.
 
 ### 3.2. Pestaña `Usuarios` (Control de Cuentas y Privacidad)
-1. Utiliza la barra de búsqueda superior para filtrar usuarios por nombre o correo, o toca las pestañas **Todos**, **Activos** e **Inactivos**.
+1. Utiliza la barra de búsqueda superior para filtrar usuarios por nombre o correo, o toca las pestañas **Todos**, **Activos**, **Inactivos** y **Suspendidos**.
 2. **Privacidad y protección de datos (Ley 1581 de 2012 - Habeas Data):** Por defecto, los correos electrónicos y teléfonos de los usuarios aparecen **enmascarados** en las tarjetas (por ejemplo: `car•••@correo.com` y `300 •••• 67`).
 3. Si necesitas verificar el contacto puntual de un usuario, toca el **botón con ícono de ojo** en su tarjeta para mostrar u ocultar únicamente sus datos, manteniendo protegidos los demás registros.
 4. Para suspender o habilitar el acceso a un pasajero, toca **Inactivar cuenta** o **Activar cuenta**; el cambio se guarda de inmediato y actualiza los contadores del Panel.
@@ -127,7 +131,7 @@ Toca el **ícono de persona** en la esquina superior derecha del Panel para abri
 | :--- | :--- | :--- |
 | **Aparece un mensaje indicando que no se pudo conectar con el servidor.** | Sin acceso a Internet o servidor temporalmente inaccesible. | Verifica tu conexión Wi-Fi o datos móviles e inténtalo de nuevo tras unos segundos. |
 | **El botón *"Buscar opciones"* permanece bloqueado.** | Falta seleccionar un origen, un destino o aún no se completa el cálculo de la ruta. | Verifica que tanto **Origen** como **Destino** tengan un lugar válido seleccionado y espera 1–2 segundos a que aparezca el precio estimado. |
-| **No encuentro un hotel, clínica o sitio turístico al escribirlo rápido.** | El lugar no está en el catálogo local de barrios y requiere resolución adicional. | Escribe al menos 4 caracteres del nombre en Cartagena y espera ~0.5 segundos a que desaparezca *"Buscando en Cartagena..."* para elegir el resultado exacto. |
+| **No encuentro un hotel, clínica o sitio turístico al escribirlo rápido.** | El lugar no está en el catálogo local de barrios y requiere resolución adicional. | Escribe al menos `3` caracteres del nombre en Cartagena y espera ~0.5 segundos a que desaparezca *"Buscando en Cartagena..."* para elegir el resultado exacto. |
 | **El botón *"Usar mi ubicación actual"* indica permiso denegado.** | El usuario rechazó el permiso de ubicación en Android o en el navegador. | Ingresa a *Ajustes del teléfono → Aplicaciones → UniX Driver → Permisos → Ubicación* y selecciona **"Permitir solo mientras se usa la app"**, o busca tu origen manualmente en la lista. |
 | **Veo viajes antiguos o diferentes al cambiar de cuenta en el mismo móvil.** | Cada cuenta consulta su propio historial en la nube desde cero. | Toca el botón **Cerrar sesión** desde *Perfil* o *Más* antes de entregar el teléfono a otro usuario e inicia sesión con la nueva cuenta para cargar únicamente sus viajes. |
 | **¿Las tarifas mostradas de Uber, DiDi e inDrive son cobros reales en esas apps?** | Alcance académico de comparación unificada. | No. Las plataformas actúan como **proveedores simulados** dentro de UniX Driver para demostrar la comparación multicriterio de precios, tiempos y liquidación de comisiones en Cartagena. |
