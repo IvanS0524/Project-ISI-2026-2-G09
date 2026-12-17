@@ -1,63 +1,34 @@
-# Base de datos - UnixDriver
+# Capa de Acceso a Datos (`backend/database/`) — UniX Driver
 
-Esta carpeta contiene los archivos relacionados con el diseño e implementación de la base de datos relacional de la solución **UnixDriver** en **PostgreSQL**.
+Este paquete implementa la infraestructura de conexión y persistencia sobre **PostgreSQL 16** (local o **Amazon RDS**) utilizando **SQLAlchemy 2.0**.
 
-## Entregables
-
-- `schema.sql`: Script SQL (DDL) para la creación y reconstrucción del esquema de la base de datos.
-
-El archivo `schema.sql` permite reconstruir el esquema completo de la base de datos de forma limpia e incluye comentarios descriptivos (`COMMENT ON`) tanto en el código como en el catálogo del motor PostgreSQL.
+> Para consultar el script DDL (`schema.sql`), los datos semilla (`seed.sql`) y el detalle del modelo relacional de 10 tablas en 3FN, véase [`../../database/README.md`](../../database/README.md).
 
 ---
 
-## Motor y características técnicas
+## Estructura
 
-- **SGBD:** PostgreSQL
-- **Claves primarias:** Generadas mediante el estándar SQL `GENERATED ALWAYS AS IDENTITY`.
-- **Integridad de dominio:** Uso de restricciones `NOT NULL`, `UNIQUE`, valores por defecto (`DEFAULT`) y validaciones `CHECK` para rangos numéricos, estados permitidos y coherencia de fechas.
-
----
-
-## Estructura del esquema (`schema.sql`)
-
-El esquema está compuesto por **10 tablas** organizadas según su orden de dependencia referencial:
-
-| Orden | Tabla | Descripción | Claves Foráneas (FK) |
-| :---: | :--- | :--- | :--- |
-| 1 | `rol` | Catálogo de roles del sistema (ej. pasajero, administrador). | *Ninguna* |
-| 2 | `usuario` | Cuentas de usuarios, credenciales protegidas y datos de perfil. | `id_rol` → `rol` |
-| 3 | `plataforma` | Proveedores externos de transporte (Uber, DiDi, inDrive). | *Ninguna* |
-| 4 | `conductor` | Información y calificación del conductor asociado a una oferta. | *Ninguna* |
-| 5 | `vehiculo` | Datos del vehículo (placa única, marca, modelo, tipo) de una oferta. | *Ninguna* |
-| 6 | `busqueda` | Registro de consultas unificadas de origen y destino realizadas por pasajeros. | `id_usuario` → `usuario` |
-| 7 | `oferta` | Alternativas de transporte (precio, tiempo, distancia) devueltas para una búsqueda. | `id_busqueda` → `busqueda`<br>`id_plataforma` → `plataforma`<br>`id_conductor` → `conductor`<br>`id_vehiculo` → `vehiculo` |
-| 8 | `viaje` | Registro de la oferta seleccionada por el pasajero y seguimiento de su estado. | `id_oferta` (UNIQUE) → `oferta` |
-| 9 | `configuracion_comision` | Parámetros y vigencia de porcentajes de comisión definidos por un administrador. | `id_administrador` → `usuario` |
-| 10 | `comision` | Registro del porcentaje de comisión aplicado a cada viaje. | `id_viaje` (UNIQUE) → `viaje`<br>`id_configuracion` → `configuracion_comision` |
+```text
+backend/database/
+├── __init__.py
+├── base.py                         # Clase DeclarativeBase (Base) compartida por todos los modelos ORM
+├── conexion.py                     # Engine PostgreSQL/RDS, SessionLocal, get_db() y token IAM (boto3)
+├── README.md                       # Documentación de la capa de acceso a datos
+└── repository/                     # Patrón Repository desacoplado de contratos Pydantic
+    ├── usuario_repository.py       # Consultas, registro, perfil y actualización de estado de usuarios
+    ├── busqueda_repository.py      # Plataformas activas, vehículos por tipo, búsquedas y ofertas
+    ├── viaje_repository.py         # Solicitud, historial con carga ansiosa y actualización de estado
+    └── comision_repository.py      # Configuraciones vigentes/históricas y liquidación de comisiones
+```
 
 ---
 
-## Reglas de negocio e integridad implementadas
+## Decisiones Técnicas
 
-1. **No redundancia en comisiones:** La tabla `comision` almacena únicamente el `porcentaje_aplicado` y la referencia al `viaje`, evitando almacenar montos monetarios redundantes que se derivan del `precio_final` del viaje.
-2. **Relaciones 1 a 1 controladas:**
-   - Un `viaje` se asocia a una única `oferta` seleccionada (`id_oferta UNIQUE`).
-   - Una `comision` se genera una única vez por cada `viaje` (`id_viaje UNIQUE`).
-3. **Validaciones de rango y estados (`CHECK`):**
-   - `conductor.calificacion`: Rango válido entre `0` y `5`.
-   - `oferta`: `precio_estimado >= 0`, `tiempo_estimado >= 0` y `distancia >= 0`.
-   - `viaje`: `precio_final >= 0` y control de estados (`SOLICITADO`, `ACEPTADO`, `EN_CURSO`, `COMPLETADO`, `CANCELADO`).
-   - `configuracion_comision`: Porcentaje entre `0` y `100`, y validación temporal (`fecha_fin IS NULL OR fecha_fin >= fecha_inicio`).
-
----
-
-## Instrucciones de ejecución
-
-### Opción 1: Desde PopSQL / pgAdmin / DBeaver
-1. Crear una base de datos vacía en PostgreSQL (por ejemplo, `unixdriver`).
-2. Abrir el archivo `database/schema.sql`.
-3. Ejecutar todo el script. Las sentencias `DROP TABLE IF EXISTS ... CASCADE` al inicio permiten re-ejecutar el script para reconstruir el esquema limpio en entornos de desarrollo.
-
-### Opción 2: Desde terminal con `psql`
-```bash
-psql -U postgres -d unixdriver -f database/schema.sql
+1. **Soporte dual de conexión (`conexion.py`):**
+   - `DATABASE_URL`: conexión directa estándar para entorno local, Docker Compose o pruebas.
+   - `USE_RDS_IAM=true`: generación dinámica de tokens IAM de **Amazon RDS** mediante cliente `boto3` reutilizado (con credenciales explícitas o *IAM Instance Profile* en EC2) y conexión SSL (`sslmode=require`).
+2. **Transacciones atómicas y desacoplamiento de capas:**
+   - Los repositorios reciben parámetros primitivos o diccionarios (sin depender de `backend/schemas/`) y utilizan `db.flush()` en operaciones compuestas para que la capa `services/` confirme una única transacción (`db.commit()`) o revierta (`db.rollback()`) ante errores.
+3. **Prevención de consultas N+1:**
+   - Los listados administrativos y de historial emplean `joinedload` y `selectinload` sobre las relaciones anidadas (`Viaje` → `Oferta` → `Plataforma` / `Conductor` / `Vehiculo` / `Busqueda` y `Comision` → `Viaje`).

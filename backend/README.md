@@ -6,7 +6,7 @@ Backend del sistema **UniX Driver**, plataforma de movilidad urbana para **Carta
 
 ## 1. Visión Arquitectónica
 
-El backend sigue una **Arquitectura en Capas (Layered Architecture)** con separación estricta de responsabilidades sobre **FastAPI**, **SQLAlchemy 2.0 (ORM Declarativo)** y **Pydantic v2**:
+El backend sigue una **Arquitectura en Capas (Layered Architecture)** con separación estricta de responsabilidades sobre **FastAPI**, **SQLAlchemy 2.0 (ORM Declarativo)**, **Pydantic v2** y **JWT (`HS256`) + RBAC**:
 
 ```mermaid
 flowchart LR
@@ -27,9 +27,9 @@ flowchart LR
 | :--- | :--- | :--- |
 | **Presentación (Controladores HTTP)** | `backend/routes/` | Definición de endpoints REST, códigos de estado HTTP, inyección de sesión (`Depends(get_db)`) y serialización de respuestas. |
 | **Contratos y Validación (DTOs)** | `backend/schemas/` | Validación de entrada/salida con **Pydantic v2** (`ConfigDict(from_attributes=True)`), coordenadas opcionales, restricciones de dominio y `@computed_field`. |
-| **Lógica de Negocio (Servicios)** | `backend/services/` | Reglas de negocio, búsqueda binaria $O(\log n)$, cálculo geodésico Haversine (`1.30x`), resolución híbrida de lugares, ranking multicriterio, máquina de estados, limpieza de viajes huérfanos, autenticación Google OAuth 2.0, envío de correos Brevo y liquidación de comisiones. |
-| **Acceso a Datos (Repositorios)** | `backend/database/repository/` | Consultas transaccionales a PostgreSQL mediante SQLAlchemy 2.0 (`select`, `joinedload`, `flush`, `commit`), aislando el SQL de la lógica de negocio. |
-| **Modelos de Dominio (ORM)** | `backend/models/` | Mapeo Objeto-Relacional de las **10 entidades** del esquema relacional con integridad referencial. |
+| **Lógica de Negocio (Servicios)** | `backend/services/` | Reglas de negocio, autenticación JWT (`HS256`), hashing `bcrypt`, RBAC, búsqueda binaria $O(\log n)$, cálculo geodésico Haversine (`1.30x`), resolución híbrida de lugares, ranking multicriterio, máquina de estados, limpieza de viajes huérfanos, Google OAuth 2.0, correos Brevo y liquidación de comisiones. |
+| **Acceso a Datos (Repositorios)** | `backend/database/repository/` | Consultas transaccionales a PostgreSQL mediante SQLAlchemy 2.0 (`select`, `joinedload`, `selectinload`, `flush`, `commit`), aislando el SQL de la lógica de negocio y de los esquemas Pydantic. |
+| **Modelos de Dominio (ORM)** | `backend/models/` | Mapeo Objeto-Relacional de las **10 entidades** del esquema relacional y enumeraciones formales de dominio (`enums.py`). |
 | **Infraestructura de Datos** | `backend/database/` | Pool de conexiones SQLAlchemy (`pool_pre_ping`), soporte dual para contraseña estándar (`DATABASE_URL`) o **AWS RDS IAM Authentication Token** con SSL (`USE_RDS_IAM=true`). |
 
 ---
@@ -38,37 +38,42 @@ flowchart LR
 
 ```text
 backend/
-├── main.py                          # Punto de entrada FastAPI, CORS, ruta raíz (/) y registro de routers
-├── Dockerfile                       # Imagen basada en python:3.11-slim para despliegue en contenedores
-├── requirements.txt                 # Dependencias del servidor y suite de pruebas
-├── .env.example                     # Plantilla de variables de entorno (Local, Docker, AWS, Gemini, OAuth, Brevo)
+├── __init__.py
+├── main.py                          # Punto de entrada FastAPI, CORS, handlers globales, (/ y /health) y routers
+├── Dockerfile                       # Imagen python:3.11-slim con usuario no-root (appuser) y HEALTHCHECK
+├── requirements.txt                 # Dependencias de producción (FastAPI, SQLAlchemy, PyJWT, bcrypt, google-auth, etc.)
+├── requirements-dev.txt             # Dependencias de desarrollo y pruebas (-r requirements.txt, pytest, httpx)
+├── .env.example                     # Plantilla de variables de entorno (BD, AWS, Gemini, OAuth, JWT/CORS, Brevo)
 ├── data/
 │   └── barrios_cartagena.json       # Catálogo oficial de respaldo con los 212 barrios de Cartagena y sus centroides (X, Y)
 ├── database/
+│   ├── __init__.py
 │   ├── base.py                      # Clase DeclarativeBase de SQLAlchemy 2.0
 │   ├── conexion.py                  # Motor PostgreSQL, get_db() y soporte AWS RDS IAM / SSL
-│   ├── README.md                    # Documentación de inicialización de base de datos
+│   ├── README.md                    # Documentación de la capa de acceso a datos SQLAlchemy
 │   └── repository/                  # Patrón Repository (acceso a datos desacoplado)
 │       ├── usuario_repository.py
 │       ├── busqueda_repository.py
 │       ├── viaje_repository.py
 │       └── comision_repository.py
-├── models/                          # Modelos ORM SQLAlchemy 2.0 (10 entidades en 3FN)
+├── models/                          # Modelos ORM SQLAlchemy 2.0 (10 entidades en 3FN) y Enums
+│   ├── enums.py                     # Enumeraciones de dominio (estados, RolId, TipoVehiculo, PlataformaSoportada)
 │   ├── usuario.py                   # Rol, Usuario
 │   ├── busqueda.py                  # Plataforma, Conductor, Vehiculo, Busqueda, Oferta
 │   ├── viaje.py                     # Viaje (vinculado 1:1 con Oferta)
 │   └── comision.py                  # ConfiguracionComision, Comision
 ├── schemas/                         # Esquemas Pydantic v2 (Request / Response DTOs)
-│   ├── usuario.py
-│   ├── busqueda.py
+│   ├── usuario.py                   # Incluye AuthRespuesta (access_token JWT)
+│   ├── busqueda.py                  # Incluye tipo_vehiculo y eta_llegada
 │   ├── viaje.py
 │   └── comision.py
-├── services/                        # Lógica de negocio y servicios externos
-│   ├── usuario_service.py           # Registro, login, Google OAuth 2.0, recuperación y gestión administrativa
+├── services/                        # Lógica de negocio, seguridad y servicios externos
+│   ├── auth_security.py             # Generación/validación JWT (HS256), get_current_user y require_admin (RBAC)
+│   ├── usuario_service.py           # Registro (bcrypt), login, Google OAuth 2.0, recuperación anti-enumeración y gestión admin
 │   ├── email_service.py             # Envío de códigos de 6 dígitos vía API REST de Brevo
-│   ├── busqueda_service.py          # Búsqueda binaria O(log n), Haversine, cotización multi-app y ranking multicriterio
-│   ├── lugar_ia_service.py          # Resolución híbrida de lugares (Gemini API + Nominatim OSM + S3)
-│   ├── viaje_service.py             # Solicitud, máquina de estados, limpieza de huérfanos y disparo de comisiones
+│   ├── busqueda_service.py          # Búsqueda binaria O(log n), Haversine, cotización CARRO/MOTO y ranking 50/35/15
+│   ├── lugar_ia_service.py          # Resolución híbrida de lugares (Gemini API header x-goog-api-key + Nominatim OSM + S3)
+│   ├── viaje_service.py             # Solicitud, máquina de estados, limpieza de huérfanos y liquidación de comisiones
 │   ├── comision_service.py          # Gestión de reglas de comisión, historial y cálculo dinámico sin redundancia
 │   └── s3_service.py                # Descarga del catálogo de barrios desde Amazon S3 con fallback local
 └── routes/                          # Endpoints REST agrupados por dominio
@@ -97,14 +102,15 @@ backend/
 - En `POST /busquedas/`, el esquema `BusquedaCrear` admite opcionalmente `origen_lat`, `origen_lon`, `destino_lat` y `destino_lon` manteniendo **retrocompatibilidad completa** con peticiones basadas únicamente en nombres de barrios.
 - A partir de las coordenadas $(\text{latitud}, \text{longitud})$ exactas o de los centroides de los barrios resueltos, `calcular_distancia_haversine_km` calcula la distancia ortodrómica ($R = 6371.0\text{ km}$), aplica un **factor de corrección vial urbano de `1.30x`** (mínimo `1.5 km`, o `1.80 km` dentro del mismo barrio) y genera ofertas sobre las tres plataformas simuladas activas (**Uber**, **DiDi** e **inDrive**).
 
-### 3.4. Ranking Multicriterio de Ofertas
-- Las ofertas devueltas por `POST /busquedas/` y `GET /busquedas/{id_busqueda}` se ordenan automáticamente mediante `_calcular_puntaje_recomendacion`, ponderando **50% precio estimado (COP)**, **30% tiempo estimado (min)** y **20% calificación del conductor**:
-  $$\text{Puntaje} = (\text{Precio} \times 0.50) + (\text{Tiempo} \times 350.0 \times 0.30) - (\text{Calificación} \times 1200.0 \times 0.20)$$
-  Donde el menor puntaje encabeza la lista como opción recomendada.
+### 3.4. Ranking Multicriterio de Ofertas y Tipo de Vehículo
+- `POST /busquedas/` admite `tipo_vehiculo` (`"CARRO"` por defecto o `"MOTO"`), calculando tarifas realistas por tipo de vehículo y asignando `eta_llegada` (entre `3` y `7` minutos).
+- Las ofertas devueltas por `POST /busquedas/` y `GET /busquedas/{id_busqueda}` se ordenan mediante `_adjuntar_eta_y_ordenar_ofertas` aplicando normalización min-max sobre **50 % precio estimado (COP)**, **35 % ETA de llegada (min)** y **15 % calificación del conductor**. El menor puntaje encabeza la lista como opción recomendada.
 
-### 3.5. Autenticación con Google OAuth 2.0 y Recuperación por Correo (Brevo)
-- `POST /usuarios/auth/google` verifica el `id_token` emitido por Google contra el `GOOGLE_CLIENT_ID` configurado y autentica o registra automáticamente al pasajero en PostgreSQL.
-- `POST /usuarios/recuperar/solicitar` y `POST /usuarios/recuperar/confirmar` generan códigos temporales de 6 dígitos (vigencia de 15 minutos) enviados vía **Brevo** (`email_service.py`), sin modificar el esquema SQL de PostgreSQL.
+### 3.5. Seguridad JWT, Contraseñas `bcrypt`, Google OAuth 2.0 y Recuperación vía Brevo
+- **Autenticación y RBAC (`auth_security.py`):** `POST /usuarios/login`, `POST /usuarios/registro` y `POST /usuarios/auth/google` retornan `AuthRespuesta` con `access_token` (**JWT HS256**, expiración configurable con `JWT_EXPIRE_MINUTES`). Las rutas protegidas validan identidad, estado `ACTIVO`, rol `ADMINISTRADOR` (`require_admin`) y propiedad del recurso (anti-IDOR).
+- **Hashing `bcrypt` con migración transparente:** Las contraseñas nuevas se almacenan con `bcrypt.hashpw`; si una cuenta legada aún conserva SHA-256 hexadecimal en BD, se verifica con `hmac.compare_digest` y se migra automáticamente a `bcrypt` al autenticarse. El registro público fuerza siempre el rol `PASAJERO` (`id_rol = 1`).
+- **Google OAuth 2.0:** `POST /usuarios/auth/google` exige `GOOGLE_CLIENT_ID` configurado (`503` si falta) y valida el `id_token` mediante `google.oauth2.id_token.verify_oauth2_token`.
+- **Recuperación anti-enumeración:** `POST /usuarios/recuperar/solicitar` y `POST /usuarios/recuperar/confirmar` almacenan códigos de 6 dígitos hasheados con HMAC-SHA256 (15 min de vigencia, *cooldown* de 60 s, protegidos con `threading.Lock`), devolviendo una respuesta genérica `200 OK` al solicitar y enviando el correo vía **Brevo** (`email_service.py`) únicamente si la cuenta existe y está activa.
 
 ### 3.6. Máquina de Estados, Limpieza de Huérfanos y Liquidación de Comisiones
 - **Solicitud de Viaje (`POST /viajes/solicitar`)**: Valida que la oferta esté disponible, crea el viaje en estado `SOLICITADO` y marca la oferta como `SELECCIONADA`.
@@ -120,31 +126,32 @@ backend/
 
 ## 4. Referencia de Endpoints de la API REST
 
-| Módulo | Método | Ruta | Caso de Uso / Descripción |
-| :--- | :---: | :--- | :--- |
-| **Sistema** | `GET` | `/` | Estado operativo del servicio, ciudad y enlace a `/docs`. |
-| **Usuarios** | `GET` | `/usuarios/` | **Administrador** — Listar todos los usuarios registrados (filtros opcionales `?id_rol=` y `?estado=`). |
-| **Usuarios** | `POST` | `/usuarios/registro` | **DSS01P** — Registrar nuevo usuario (`PASAJERO` o `ADMINISTRADOR`). |
-| **Usuarios** | `POST` | `/usuarios/login` | **DSS02P** — Autenticar credenciales y obtener perfil de sesión. |
-| **Usuarios** | `POST` | `/usuarios/auth/google` | Autenticar o registrar pasajero verificando `id_token` de Google OAuth 2.0. |
-| **Usuarios** | `POST` | `/usuarios/recuperar/solicitar` | Generar código de 6 dígitos (15 min) y enviarlo vía Brevo. |
-| **Usuarios** | `POST` | `/usuarios/recuperar/confirmar` | Validar código de 6 dígitos y actualizar contraseña en PostgreSQL. |
-| **Usuarios** | `GET` | `/usuarios/{id_usuario}` | **DSS03P** — Consultar perfil de un usuario por ID. |
-| **Usuarios** | `PUT` | `/usuarios/{id_usuario}` | **DSS03P** — Actualizar nombre, teléfono o fecha de nacimiento. |
-| **Usuarios** | `PATCH` | `/usuarios/{id_usuario}/estado` | **Administrador** — Cambiar estado de cuenta (`ACTIVO`, `INACTIVO`, `SUSPENDIDO`). |
-| **Búsquedas** | `GET` | `/busquedas/barrios` | Listar o autocompletar (`?q=`) los 212 barrios oficiales de Cartagena (S3 / JSON local). |
-| **Búsquedas** | `GET` | `/busquedas/resolver-lugar` | Resolver lugares y direcciones en Cartagena (`?q=`) usando Gemini API + Nominatim + S3. |
-| **Búsquedas** | `POST` | `/busquedas/` | **DSS04P** — Ejecutar búsqueda unificada (por barrios o coordenadas exactas) en proveedores simulados Uber, DiDi e inDrive. |
-| **Búsquedas** | `GET` | `/busquedas/{id_busqueda}` | Consultar una búsqueda y sus ofertas ordenadas por recomendación. |
-| **Viajes** | `GET` | `/viajes/` | **Administrador** — Listar todos los viajes del sistema (filtro opcional `?estado=`). |
-| **Viajes** | `POST` | `/viajes/solicitar` | **DSS05P** — Solicitar viaje seleccionando una oferta disponible (`SOLICITADO`). |
-| **Viajes** | `GET` | `/viajes/usuario/{id_usuario}` | **DSS06P** — Consultar historial del pasajero (ejecuta limpieza automática de huérfanos en `SOLICITADO`). |
-| **Viajes** | `GET` | `/viajes/{id_viaje}` | Consultar detalle y estado actual de un viaje. |
-| **Viajes** | `PATCH` | `/viajes/{id_viaje}/estado` | Actualizar estado del viaje (genera comisión automática al pasar a `COMPLETADO`). |
-| **Comisiones** | `GET` | `/comisiones/configuracion/activa` | Consultar la regla de porcentaje de comisión vigente (`ACTIVA`). |
-| **Comisiones** | `GET` | `/comisiones/configuracion/historial` | **Administrador** — Consultar historial completo de configuraciones de comisión. |
-| **Comisiones** | `POST` | `/comisiones/configuracion` | **DSS01A** — Crear nueva regla de comisión (desactiva la anterior si entra `ACTIVA`). |
-| **Comisiones** | `GET` | `/comisiones/` | **DSS02A** — Listar comisiones generadas con cálculo dinámico de `monto_calculado`. |
+| Módulo | Método | Ruta | Acceso | Caso de Uso / Descripción |
+| :--- | :---: | :--- | :--- | :--- |
+| **Sistema** | `GET` | `/` | Público | Estado operativo del servicio, ciudad y enlace a `/docs`. |
+| **Sistema** | `GET` | `/health` | Público | *Healthcheck* (`{"status": "ok", "service": "UniX Driver API"}`) para Docker, CI y app móvil. |
+| **Usuarios** | `GET` | `/usuarios/` | Admin (`JWT`) | **DSS02A** — Listar usuarios registrados (filtros opcionales `?id_rol=` y `?estado=`). |
+| **Usuarios** | `POST` | `/usuarios/registro` | Público | **DSS01P** — Registrar nuevo usuario (siempre como `PASAJERO`) y emitir JWT. |
+| **Usuarios** | `POST` | `/usuarios/login` | Público | **DSS02P / DSS01A** — Autenticar credenciales (`bcrypt`) y retornar perfil + JWT. |
+| **Usuarios** | `POST` | `/usuarios/auth/google` | Público | Verificar `id_token` de Google OAuth 2.0, autenticar/registrar pasajero y emitir JWT. |
+| **Usuarios** | `POST` | `/usuarios/recuperar/solicitar` | Público | Generar código de 6 dígitos (15 min), enviarlo vía Brevo y responder de forma genérica. |
+| **Usuarios** | `POST` | `/usuarios/recuperar/confirmar` | Público | Validar código de 6 dígitos y actualizar contraseña (`bcrypt`) en PostgreSQL. |
+| **Usuarios** | `GET` | `/usuarios/{id_usuario}` | Propietario / Admin (`JWT`) | **DSS03P** — Consultar perfil de un usuario por ID. |
+| **Usuarios** | `PUT` | `/usuarios/{id_usuario}` | Propietario / Admin (`JWT`) | **DSS03P** — Actualizar nombre, teléfono o fecha de nacimiento. |
+| **Usuarios** | `PATCH` | `/usuarios/{id_usuario}/estado` | Propietario (`INACTIVO`) / Admin (`JWT`) | **DSS02A** — Cambiar estado (`ACTIVO`, `INACTIVO`, `SUSPENDIDO`); un pasajero solo puede inactivar su propia cuenta. |
+| **Búsquedas** | `GET` | `/busquedas/barrios` | Público | Listar o autocompletar (`?q=`) los 212 barrios oficiales de Cartagena (S3 / JSON local). |
+| **Búsquedas** | `GET` | `/busquedas/resolver-lugar` | Público | Resolver lugares y direcciones en Cartagena (`?q=`) usando Gemini API + Nominatim + S3. |
+| **Búsquedas** | `POST` | `/busquedas/` | Autenticado (`JWT`) | **DSS04P** — Ejecutar búsqueda unificada (`CARRO`/`MOTO`, barrios o coordenadas) en proveedores simulados con `eta_llegada` y ranking `50/35/15`. |
+| **Búsquedas** | `GET` | `/busquedas/{id_busqueda}` | Propietario / Admin (`JWT`) | Consultar una búsqueda y sus ofertas ordenadas por recomendación. |
+| **Viajes** | `GET` | `/viajes/` | Admin (`JWT`) | **DSS04A** — Listar todos los viajes del sistema (filtro opcional `?estado=`). |
+| **Viajes** | `POST` | `/viajes/solicitar` | Autenticado (`JWT`) | **DSS05P** — Solicitar viaje verificando propiedad de la oferta (`SOLICITADO`). |
+| **Viajes** | `GET` | `/viajes/usuario/{id_usuario}` | Propietario / Admin (`JWT`) | **DSS06P** — Consultar historial del pasajero (ejecuta limpieza automática de huérfanos en `SOLICITADO`). |
+| **Viajes** | `GET` | `/viajes/{id_viaje}` | Propietario / Admin (`JWT`) | Consultar detalle y estado actual de un viaje. |
+| **Viajes** | `PATCH` | `/viajes/{id_viaje}/estado` | Propietario / Admin (`JWT`) | Actualizar estado del viaje (rechaza `409` en estados terminales y genera comisión automática al pasar a `COMPLETADO`). |
+| **Comisiones** | `GET` | `/comisiones/configuracion/activa` | Público | Consultar la regla de porcentaje de comisión vigente (`ACTIVA`). |
+| **Comisiones** | `GET` | `/comisiones/configuracion/historial` | Admin (`JWT`) | **DSS03A** — Consultar historial completo de configuraciones de comisión. |
+| **Comisiones** | `POST` | `/comisiones/configuracion` | Admin (`JWT`) | **DSS03A** — Crear nueva regla de comisión (asigna `id_administrador` desde el JWT y cierra `fecha_fin` de la previa si entra `ACTIVA`). |
+| **Comisiones** | `GET` | `/comisiones/` | Admin (`JWT`) | **DSS04A** — Listar comisiones generadas con cálculo dinámico de `monto_calculado` (`0.00` si está `ANULADA`). |
 
 ---
 
@@ -176,6 +183,12 @@ GEMINI_MODEL=gemini-flash-lite-latest
 
 # Google OAuth 2.0 (verificación de id_token)
 GOOGLE_CLIENT_ID=
+
+# Seguridad JWT y CORS
+APP_ENV=development
+JWT_SECRET_KEY=<clave_secreta_aleatoria_min_32_caracteres>
+JWT_EXPIRE_MINUTES=1440
+CORS_ORIGINS=http://localhost,https://localhost,capacitor://localhost,http://localhost:5500,http://127.0.0.1:5500,http://localhost:3000,http://127.0.0.1:3000,https://ivans0524.github.io
 
 # Brevo (correo transaccional para códigos de recuperación de contraseña)
 BREVO_API_KEY=
@@ -215,8 +228,8 @@ Requisitos: **Python 3.11+** y **PostgreSQL 15+** con `database/schema.sql` y `d
 py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
-# 2. Instalar dependencias
-python -m pip install -r backend\requirements.txt
+# 2. Instalar dependencias de desarrollo y pruebas
+python -m pip install -r backend\requirements-dev.txt
 
 # 3. Configurar variables de entorno
 Copy-Item backend\.env.example backend\.env
@@ -229,7 +242,7 @@ python -m uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000
 
 ## 7. Pruebas Automatizadas
 
-La suite en `tests/test_backend_aws.py` valida la lógica de negocio y la integración opcional con AWS S3 y Amazon RDS mediante `pytest`:
+La suite de pruebas en [`../tests/`](../tests/README.md) (`test_backend_aws.py`, `test_backend.py`, `test_enums.py` y `test_http_api.py`) valida reglas de dominio, seguridad JWT/RBAC, enumeraciones, flujos HTTP completos con `TestClient` e integración opcional con AWS S3 y Amazon RDS:
 
 ```powershell
 python -m pytest -v

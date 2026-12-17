@@ -1,5 +1,5 @@
 # =============================================================================
-# .gitignore - Proyecto UnixDriver (ISI-2026-2-G09)
+# .gitignore - Proyecto UniX Driver (ISI-2026-2-G09)
 # =============================================================================
 # Reglas de exclusión para proteger credenciales, evitar subir archivos
 # autogenerados/compilados y mantener limpio el historial del repositorio.
@@ -19,7 +19,8 @@ mobile/unix-driver-7.2/UniX-Driver.html
 *.pem
 *.key
 *credentials*.json
-*secret*
+*.keystore
+*.jks
 
 # conservar siempre las plantillas de ejemplo sin secretos reales
 !.env.example
@@ -69,7 +70,7 @@ htmlcov/
 .pyre/
 
 # -----------------------------------------------------------------------------
-# 3. MOBILE: ANDROID STUDIO, KOTLIN Y GRADLE
+# 3. MOBILE: CAPACITOR, ANDROID STUDIO Y GRADLE
 # -----------------------------------------------------------------------------
 # Configuración local del SDK de Android
 local.properties

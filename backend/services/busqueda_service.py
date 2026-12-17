@@ -105,7 +105,7 @@ def buscar_barrio_binaria(nombre_barrio: str) -> Optional[dict[str, Any]]:
 
 def filtrar_barrios_autocompletado(termino: Optional[str] = None) -> list[dict[str, Any]]:
     """
-    Devuelve la lista de barrios para el selector móvil en Kotlin.
+    Devuelve la lista de barrios para el selector móvil (Capacitor / Android).
     Si se envía 'termino', filtra priorizando los que empiezan por el texto buscado.
     """
     barrios = cargar_barrios_cartagena()

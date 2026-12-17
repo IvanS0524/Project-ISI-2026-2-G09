@@ -1,5 +1,5 @@
 @startuml
-title Diagrama de Clases - UnixDriver
+title Diagrama de Clases - UniX Driver
 
 skinparam classAttributeIconSize 0
 
@@ -22,12 +22,16 @@ abstract class Usuario {
     - telefono: String
     - fechaRegistro: DateTime
     - fechaNacimiento: Date
-    - estado: String
+    - estado: EstadoUsuario
     --
-    + registrarse(): String
-    + iniciarSesion(): boolean
+    + registrarse(): AuthRespuesta
+    + iniciarSesion(): AuthRespuesta
+    + autenticarGoogle(idToken: String): AuthRespuesta
+    + solicitarRecuperacion(correo: String): void
+    + confirmarRecuperacion(correo: String, codigo: String, nuevaContrasena: String): void
     + cerrarSesion(): void
     + actualizarPerfil(): void
+    + cambiarEstado(estado: EstadoUsuario): void
 }
 
 class Pasajero {
@@ -60,6 +64,7 @@ class Busqueda {
     - idBusqueda: int
     - origen: String
     - destino: String
+    - tipoVehiculo: TipoVehiculo
     - fechaHora: DateTime
     - estado: EstadoBusqueda
     --
@@ -72,6 +77,7 @@ class Oferta {
     - idOferta: int
     - precioEstimado: Decimal
     - tiempoEstimado: int
+    - etaLlegada: int
     - distancia: Decimal
     - fechaHoraRespuesta: DateTime
     - estado: EstadoOferta
@@ -185,6 +191,17 @@ ConfiguracionComision "1" -- "0..*" Comision : se aplica en >
 '========================
 ' ENUMERACIONES
 '========================
+
+enum EstadoUsuario {
+    ACTIVO
+    INACTIVO
+    SUSPENDIDO
+}
+
+enum TipoVehiculo {
+    CARRO
+    MOTO
+}
 
 enum EstadoBusqueda {
     PENDIENTE
