@@ -267,9 +267,17 @@ const UI = (() => {
 
   function calcularComisionViajeRemoto(vr, tarifaNum, estadoLocal) {
     if (estadoLocal !== 'pagado') return 0;
+    if (String((vr && vr.comision_estado) || '').toUpperCase() === 'ANULADA') return 0;
     const numFinito = v => (v != null && v !== '' && isFinite(Number(v))) ? Number(v) : null;
 
+    const montoHistorico = numFinito(vr && vr.comision_monto);
+    if (montoHistorico != null) return Math.round(montoHistorico);
+
+    const pctHistorico = numFinito(vr && vr.comision_porcentaje);
+    if (pctHistorico != null) return Math.round(tarifaNum * (pctHistorico / 100));
+
     if (vr && vr.comision && typeof vr.comision === 'object') {
+      if (String(vr.comision.estado || '').toUpperCase() === 'ANULADA') return 0;
       const montoObj = numFinito(vr.comision.monto_calculado);
       if (montoObj != null) return Math.round(montoObj);
       const pctObj = numFinito(vr.comision.porcentaje_aplicado);
@@ -302,6 +310,11 @@ const UI = (() => {
       : (estadoUpper === 'COMPLETADO'
         ? 'pagado'
         : (estadoUpper === 'SOLICITADO' ? 'pendiente' : 'en_curso'));
+    const pctHist = (vr.comision_porcentaje != null && isFinite(Number(vr.comision_porcentaje)))
+      ? Number(vr.comision_porcentaje)
+      : ((vr.comision && vr.comision.porcentaje_aplicado != null && isFinite(Number(vr.comision.porcentaje_aplicado)))
+        ? Number(vr.comision.porcentaje_aplicado)
+        : null);
 
     return {
       id: 'V-' + vr.id_viaje,
@@ -314,6 +327,8 @@ const UI = (() => {
       vehiculo: vehTipo,
       tarifa: tarifaNum,
       comision: calcularComisionViajeRemoto(vr, tarifaNum, estadoLocal),
+      comisionPorcentaje: pctHist,
+      comisionEstado: vr.comision_estado || (vr.comision && vr.comision.estado) || null,
       estado: estadoLocal,
       conductor: cond,
       plataforma: plat,
@@ -374,6 +389,42 @@ const UI = (() => {
     }
   }
 
+  function renderizarKpisHistorial(kpisEl, countPagados, countCancelados, totalFacturado) {
+    if (!kpisEl) return;
+    kpisEl.textContent = '';
+    const tarjetas = [
+      { cls: 'zs-card corto', small: 'COMPLETADOS', val: String(countPagados), span: 'pagados', smallPrice: false },
+      { cls: 'zs-card largo', small: 'CANCELADOS', val: String(countCancelados), span: 'con motivo', smallPrice: false },
+      { cls: 'zs-card medio', small: 'FACTURADO', val: money(totalFacturado), span: 'COP', smallPrice: true }
+    ];
+    tarjetas.forEach(tc => {
+      const card = document.createElement('div');
+      card.className = tc.cls;
+      const sm = document.createElement('small');
+      sm.textContent = tc.small;
+      const b = document.createElement('b');
+      if (tc.smallPrice) b.style.fontSize = '11.5px';
+      b.textContent = tc.val;
+      const sp = document.createElement('span');
+      sp.textContent = tc.span;
+      card.appendChild(sm);
+      card.appendChild(b);
+      card.appendChild(sp);
+      kpisEl.appendChild(card);
+    });
+  }
+
+  function renderizarVacioHistorial(cont) {
+    if (!cont) return;
+    cont.textContent = '';
+    const empty = document.createElement('div');
+    empty.className = 'hist-empty';
+    empty.appendChild(document.createTextNode('Todavía no hay viajes aquí.'));
+    empty.appendChild(document.createElement('br'));
+    empty.appendChild(document.createTextNode('Cuando completes o canceles un viaje aparecerá en esta lista.'));
+    cont.appendChild(empty);
+  }
+
   function pintarHistorialDOM() {
     const idUsuario = obtenerIdUsuarioSesionActiva();
     if (!idUsuario) {
@@ -386,28 +437,77 @@ const UI = (() => {
     const pagados = lista.filter(v => v.estado === 'pagado');
     const cancelados = lista.filter(v => v.estado === 'cancelado');
     const total = pagados.reduce((a, v) => a + (Number(v.tarifa) || 0), 0);
-    const kpis = document.getElementById('histKpis');
-    if (kpis) {
-      kpis.innerHTML = `
-        <div class="zs-card corto"><small>COMPLETADOS</small><b>${pagados.length}</b><span>pagados</span></div>
-        <div class="zs-card largo"><small>CANCELADOS</small><b>${cancelados.length}</b><span>con motivo</span></div>
-        <div class="zs-card medio"><small>FACTURADO</small><b style="font-size:11.5px;">${money(total)}</b><span>COP</span></div>`;
-    }
+    renderizarKpisHistorial(document.getElementById('histKpis'), pagados.length, cancelados.length, total);
+
     const cont = document.getElementById('histList');
     if (cont) {
       if (!vis.length) {
-        cont.innerHTML = '<div class="hist-empty">Todavía no hay viajes aquí.<br>Cuando completes o canceles un viaje aparecerá en esta lista.</div>';
+        renderizarVacioHistorial(cont);
       } else {
-        cont.innerHTML = vis.map(v => `
-          <div class="hist-item">
-            <header>
-              <b>${v.origen ? v.origen + ' → ' : ''}${v.destino || '—'}</b>
-              <span class="tag ${v.estado}">${v.estado === 'pagado' ? 'Pagado' : v.estado === 'cancelado' ? 'Cancelado' : v.estado === 'en_curso' ? 'En curso' : v.estado === 'pendiente' ? 'Pendiente' : 'Finalizado'}</span>
-            </header>
-            <div class="h-row"><span>${v.fecha} · ${vehLabel(v.vehiculo)}${v.km ? ' · ' + v.km + ' km' : ''}${v.duracionMin ? ' · ' + v.duracionMin + ' min' : ''}</span><span class="h-price">${money(v.tarifa)}</span></div>
-            ${v.conductor ? `<div class="h-row"><span>${v.conductor} · ${v.plataforma || '—'}</span><span>${v.comision ? 'comisión ' + money(v.comision) : ''}</span></div>` : ''}
-            ${v.motivo ? `<div class="hist-motivo">Motivo: ${v.motivo}</div>` : ''}
-          </div>`).join('');
+        cont.textContent = '';
+        const frag = document.createDocumentFragment();
+        const estadosPermitidos = new Set(['pagado', 'cancelado', 'en_curso', 'pendiente', 'finalizado']);
+
+        vis.forEach(v => {
+          const item = document.createElement('div');
+          item.className = 'hist-item';
+
+          const header = document.createElement('header');
+          const titulo = document.createElement('b');
+          const oriTxt = v.origen ? `${String(v.origen)} → ` : '';
+          const destTxt = v.destino ? String(v.destino) : '—';
+          titulo.textContent = oriTxt + destTxt;
+
+          const estadoCls = estadosPermitidos.has(v.estado) ? v.estado : 'finalizado';
+          const tag = document.createElement('span');
+          tag.className = `tag ${estadoCls}`;
+          tag.textContent = v.estado === 'pagado'
+            ? 'Pagado'
+            : v.estado === 'cancelado'
+              ? 'Cancelado'
+              : v.estado === 'en_curso'
+                ? 'En curso'
+                : v.estado === 'pendiente'
+                  ? 'Pendiente'
+                  : 'Finalizado';
+
+          header.appendChild(titulo);
+          header.appendChild(tag);
+          item.appendChild(header);
+
+          const row1 = document.createElement('div');
+          row1.className = 'h-row';
+          const meta1 = document.createElement('span');
+          meta1.textContent = `${v.fecha || ''} · ${vehLabel(v.vehiculo)}${v.km ? ' · ' + v.km + ' km' : ''}${v.duracionMin ? ' · ' + v.duracionMin + ' min' : ''}`;
+          const precioSpan = document.createElement('span');
+          precioSpan.className = 'h-price';
+          precioSpan.textContent = money(v.tarifa);
+          row1.appendChild(meta1);
+          row1.appendChild(precioSpan);
+          item.appendChild(row1);
+
+          if (v.conductor) {
+            const row2 = document.createElement('div');
+            row2.className = 'h-row';
+            const condSpan = document.createElement('span');
+            condSpan.textContent = `${String(v.conductor)} · ${String(v.plataforma || '—')}`;
+            const comSpan = document.createElement('span');
+            comSpan.textContent = v.comision ? `comisión ${money(v.comision)}` : '';
+            row2.appendChild(condSpan);
+            row2.appendChild(comSpan);
+            item.appendChild(row2);
+          }
+
+          if (v.motivo) {
+            const motivoDiv = document.createElement('div');
+            motivoDiv.className = 'hist-motivo';
+            motivoDiv.textContent = `Motivo: ${String(v.motivo)}`;
+            item.appendChild(motivoDiv);
+          }
+
+          frag.appendChild(item);
+        });
+        cont.appendChild(frag);
       }
     }
     actualizarResumenHistorialUsuario(lista);

@@ -132,29 +132,18 @@ const FLOW = (() => {
   }
 
   /* Helper para sincronizar el estado del viaje en AWS RDS (PATCH /viajes/{id}/estado) */
-  async function actualizarEstadoViajeBackend(idViaje, nuevoEstado, precioFinal = null, { lanzarError = false } = {}) {
+  async function actualizarEstadoViajeBackend(
+    idViaje,
+    nuevoEstado,
+    precioFinal = null,
+    { lanzarError = false, esNoShow = false } = {}
+  ) {
     if (!idViaje) return null;
     try {
-      if (typeof window !== 'undefined' && window.apiService && typeof window.apiService.actualizarEstadoViaje === 'function') {
-        return await window.apiService.actualizarEstadoViaje(idViaje, nuevoEstado, precioFinal);
+      if (typeof window === 'undefined' || !window.apiService || typeof window.apiService.actualizarEstadoViaje !== 'function') {
+        throw new Error('Servicio de API no disponible para actualizar el estado del viaje.');
       }
-      const apiUrl = (window.UNIX_API_URL || 'http://localhost:8000').replace(/\/+$/, '');
-      const body = { estado: String(nuevoEstado || '').toUpperCase() };
-      if (precioFinal != null) body.precio_final = Number(precioFinal);
-      const resp = await fetch(`${apiUrl}/viajes/${idViaje}/estado`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
-      let data = null;
-      try { data = await resp.json(); } catch (_) { data = null; }
-      if (!resp.ok) {
-        const msg = (data && typeof data.detail === 'string' && data.detail)
-          ? data.detail
-          : 'No se pudo actualizar el estado del viaje en el servidor.';
-        throw new Error(msg);
-      }
-      return data;
+      return await window.apiService.actualizarEstadoViaje(idViaje, nuevoEstado, precioFinal, { esNoShow });
     } catch (err) {
       if (lanzarError) throw err;
       return null;
@@ -423,28 +412,6 @@ const FLOW = (() => {
       let data = null;
       if (typeof window !== 'undefined' && window.apiService && typeof window.apiService.buscarOfertas === 'function') {
         data = await window.apiService.buscarOfertas(origenFinal, textoDestino, idUsr, coords, tipoVehiculo);
-      } else {
-        const apiUrl = (window.UNIX_API_URL || 'http://localhost:8000').replace(/\/+$/, '');
-        const payload = {
-          origen: origenFinal,
-          destino: textoDestino,
-          id_usuario: idUsr,
-          tipo_vehiculo: tipoVehiculo
-        };
-        if (coords.origen_lat != null && coords.origen_lon != null) {
-          payload.origen_lat = coords.origen_lat;
-          payload.origen_lon = coords.origen_lon;
-        }
-        if (coords.destino_lat != null && coords.destino_lon != null) {
-          payload.destino_lat = coords.destino_lat;
-          payload.destino_lon = coords.destino_lon;
-        }
-        const resp = await fetch(`${apiUrl}/busquedas/`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        if (resp.ok) data = await resp.json();
       }
 
       if (data && Array.isArray(data.ofertas) && data.ofertas.length > 0) {
@@ -506,20 +473,61 @@ const FLOW = (() => {
 
     if (radar) radar.classList.add('hidden');
     cont.classList.remove('hidden');
-    cont.innerHTML = trip.ofertas.map((o, i) => `
-      <div class="offer ${o === mejor ? 'recommended' : ''}" onclick="FLOW.seleccionarOferta(${i})">
-        <div class="offer-left">
-          <div class="p-badge ${o.plataformaId}"><img src="img/${o.plataformaId}.png" alt="${o.plataforma}"></div>
-          <div class="offer-info">
-            <div class="offer-title">${o.plataforma} · ${o.conductor}</div>
-            <div class="offer-meta">${vehLabel(trip.vehiculo)} · ${o.vehiculo} · ${o.placa} · ${SVG_STAR_SM} ${o.rating} · llega en ${o.etaMin} min</div>
-          </div>
-        </div>
-        <div class="offer-right">
-          <div class="price">${money(o.precio)}</div>
-          ${o === mejor ? '<span class="recommend">RECOMENDADA</span>' : ''}
-        </div>
-      </div>`).join('');
+    cont.textContent = '';
+    const fragOfertas = document.createDocumentFragment();
+    trip.ofertas.forEach((o, i) => {
+      const card = document.createElement('div');
+      card.className = 'offer' + (o === mejor ? ' recommended' : '');
+      card.addEventListener('click', () => seleccionarOferta(i));
+
+      const left = document.createElement('div');
+      left.className = 'offer-left';
+
+      const badge = document.createElement('div');
+      const platSlug = ['uber', 'didi', 'indrive'].includes(o.plataformaId) ? o.plataformaId : 'uber';
+      badge.className = 'p-badge ' + platSlug;
+      const img = document.createElement('img');
+      img.src = `img/${platSlug}.png`;
+      img.alt = String(o.plataforma || 'Plataforma');
+      badge.appendChild(img);
+
+      const info = document.createElement('div');
+      info.className = 'offer-info';
+      const title = document.createElement('div');
+      title.className = 'offer-title';
+      title.textContent = `${o.plataforma || 'Plataforma'} · ${o.conductor || 'Conductor'}`;
+
+      const meta = document.createElement('div');
+      meta.className = 'offer-meta';
+      meta.appendChild(document.createTextNode(`${vehLabel(trip.vehiculo)} · ${o.vehiculo || ''} · ${o.placa || '---'} · `));
+      const starWrap = document.createElement('span');
+      starWrap.innerHTML = SVG_STAR_SM;
+      if (starWrap.firstChild) meta.appendChild(starWrap.firstChild);
+      meta.appendChild(document.createTextNode(` ${o.rating || '4.8'} · llega en ${o.etaMin} min`));
+
+      info.appendChild(title);
+      info.appendChild(meta);
+      left.appendChild(badge);
+      left.appendChild(info);
+
+      const right = document.createElement('div');
+      right.className = 'offer-right';
+      const priceEl = document.createElement('div');
+      priceEl.className = 'price';
+      priceEl.textContent = money(o.precio);
+      right.appendChild(priceEl);
+      if (o === mejor) {
+        const recSpan = document.createElement('span');
+        recSpan.className = 'recommend';
+        recSpan.textContent = 'RECOMENDADA';
+        right.appendChild(recSpan);
+      }
+
+      card.appendChild(left);
+      card.appendChild(right);
+      fragOfertas.appendChild(card);
+    });
+    cont.appendChild(fragOfertas);
     UI.setNotice('offersNotice', trip.ofertas.length + ' ofertas disponibles para ' + kmTexto(trip.rutaKm) + '. Toca una para continuar.', 'success');
     setBtnBuscar(btn, false, 'Buscar opciones');
   }
@@ -637,40 +645,41 @@ const FLOW = (() => {
       return;
     }
 
-    // Exigir registro exitoso del viaje (POST /viajes/solicitar) antes de avanzar
+    // Exigir registro exitoso del viaje (POST /viajes/solicitar) vía apiService (con Bearer JWT)
     // y sincronizar en paralelo la tasa de comisión vigente desde la nube
     let idViajeReal = null;
+    let errorSolicitud = null;
     try {
+      if (typeof window === 'undefined' || !window.apiService || typeof window.apiService.solicitarViaje !== 'function') {
+        throw Object.assign(new Error('Servicio de API no disponible para solicitar el viaje.'), { redError: true, status: 0 });
+      }
       const syncComProm = sincronizarComisionVigente(true).catch(() => {});
-      const solicitarProm = (async () => {
-        if (typeof window !== 'undefined' && window.apiService && typeof window.apiService.solicitarViaje === 'function') {
-          const dataViaje = await window.apiService.solicitarViaje(o.id_oferta);
-          return (dataViaje && dataViaje.id_viaje) ? dataViaje.id_viaje : null;
-        }
-        const apiUrl = (window.UNIX_API_URL || 'http://localhost:8000').replace(/\/+$/, '');
-        const resp = await fetch(`${apiUrl}/viajes/solicitar`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id_oferta: o.id_oferta })
-        });
-        if (resp.ok) {
-          const dataViaje = await resp.json();
-          if (dataViaje && dataViaje.id_viaje) return dataViaje.id_viaje;
-        }
-        return null;
-      })();
-      const [idViajeRes] = await Promise.all([solicitarProm, syncComProm]);
-      idViajeReal = idViajeRes;
-    } catch (_) {
+      const [dataViaje] = await Promise.all([
+        window.apiService.solicitarViaje(o.id_oferta),
+        syncComProm
+      ]);
+      idViajeReal = (dataViaje && dataViaje.id_viaje) ? dataViaje.id_viaje : null;
+      if (!idViajeReal) {
+        errorSolicitud = new Error('El servidor no devolvió un identificador de viaje válido.');
+      }
+    } catch (err) {
       idViajeReal = null;
+      errorSolicitud = err;
     }
 
     if (!idViajeReal) {
-      UI.setNotice(
-        'offersNotice',
-        'No se pudo conectar con el servidor de UniX Driver. Verifica tu conexión e inténtalo de nuevo.',
-        'error'
-      );
+      const status = errorSolicitud && Number(errorSolicitud.status);
+      let msg = 'No se pudo solicitar el viaje. Inténtalo nuevamente.';
+      if (status === 401) {
+        msg = 'Tu sesión ha expirado. Inicia sesión nuevamente para solicitar el viaje.';
+      } else if (status === 400 || status === 409) {
+        msg = (errorSolicitud && errorSolicitud.message) || 'La oferta seleccionada ya no está disponible. Realiza una nueva búsqueda.';
+      } else if ((errorSolicitud && errorSolicitud.redError) || status === 0) {
+        msg = 'No se pudo conectar con el servidor de UniX Driver. Verifica tu conexión e inténtalo de nuevo.';
+      } else if (errorSolicitud && errorSolicitud.message) {
+        msg = errorSolicitud.message;
+      }
+      UI.setNotice('offersNotice', msg, 'error');
       return;
     }
 
@@ -789,7 +798,7 @@ const FLOW = (() => {
     const durMin = trip.rutaMin || null;
     const rf = trip.rutaFuente || null;
 
-    if (idViaje) actualizarEstadoViajeBackend(idViaje, 'CANCELADO', TARIFA_SANCION_NOSHOW);
+    if (idViaje) actualizarEstadoViajeBackend(idViaje, 'CANCELADO', TARIFA_SANCION_NOSHOW, { esNoShow: true });
 
     if (idUsuarioActivo) {
       guardarEnHistorial({
@@ -960,9 +969,10 @@ const FLOW = (() => {
       btnPago.textContent = 'Confirmando pago…';
     }
 
+    let viajeConfirmado = null;
     try {
       if (trip.id_viaje) {
-        await actualizarEstadoViajeBackend(trip.id_viaje, 'COMPLETADO', tarifa, { lanzarError: true });
+        viajeConfirmado = await actualizarEstadoViajeBackend(trip.id_viaje, 'COMPLETADO', tarifa, { lanzarError: true });
       }
     } catch (err) {
       procesandoPago = false;
@@ -978,12 +988,29 @@ const FLOW = (() => {
       return;
     }
 
-    const pctAplicado = obtenerPctComision();
-    const comision = Math.round(tarifa * pctAplicado);
-    const pctTexto = textoPorcentajeComision();
+    const tarifaServidor = (viajeConfirmado && viajeConfirmado.precio_final != null && isFinite(Number(viajeConfirmado.precio_final)))
+      ? Number(viajeConfirmado.precio_final)
+      : tarifa;
+    trip.tarifa = tarifaServidor;
+
+    let pctTexto = textoPorcentajeComision();
+    let comision = Math.round(tarifaServidor * obtenerPctComision());
+    if (viajeConfirmado) {
+      const estadoComSrv = String(viajeConfirmado.comision_estado || '').toUpperCase();
+      if (viajeConfirmado.comision_porcentaje != null && isFinite(Number(viajeConfirmado.comision_porcentaje))) {
+        pctTexto = Number(viajeConfirmado.comision_porcentaje).toFixed(2).replace(/\.?0+$/, '');
+      }
+      if (estadoComSrv === 'ANULADA') {
+        comision = 0;
+      } else if (viajeConfirmado.comision_monto != null && isFinite(Number(viajeConfirmado.comision_monto))) {
+        comision = Math.round(Number(viajeConfirmado.comision_monto));
+      } else if (viajeConfirmado.comision_porcentaje != null && isFinite(Number(viajeConfirmado.comision_porcentaje))) {
+        comision = Math.round(tarifaServidor * (Number(viajeConfirmado.comision_porcentaje) / 100));
+      }
+    }
     trip.comision = comision;
     const recibo = 'REC-' + Date.now().toString(36).toUpperCase().slice(-6);
-    trip.pago = { metodo, monto: tarifa, comision, neto: tarifa - comision, folio: recibo };
+    trip.pago = { metodo, monto: tarifaServidor, comision, neto: tarifaServidor - comision, folio: recibo };
     trip.estado = 'pagado';
     procesandoPago = false;
     if (btnPago) {
@@ -1005,7 +1032,8 @@ const FLOW = (() => {
         destinoId: trip.destino.id,
         categoria: trip.destino.categoria,
         vehiculo: trip.vehiculo,
-        tarifa, comision,
+        tarifa: tarifaServidor,
+        comision,
         estado: 'pagado',
         conductor: trip.oferta.conductor,
         plataforma: trip.oferta.plataforma,
@@ -1021,19 +1049,32 @@ const FLOW = (() => {
     setText('successText', 'Tu viaje a ' + nombreDestino() + ' se completó y el pago quedó registrado.');
     const box = $('receiptBox');
     if (box) {
-      box.innerHTML = `
-        <div class="row"><span class="label">Comprobante</span><span class="value">${recibo}</span></div>
-        <div class="row"><span class="label">Fecha</span><span class="value">${ahoraTexto()}</span></div>
-        <div class="row"><span class="label">Origen</span><span class="value">${nombreOrigen()}</span></div>
-        <div class="row"><span class="label">Destino</span><span class="value">${nombreDestino()}</span></div>
-        <div class="row"><span class="label">Distancia</span><span class="value">${kmTexto(trip.rutaKm)}</span></div>
-        <div class="row"><span class="label">Conductor</span><span class="value">${trip.oferta.conductor}</span></div>
-        <div class="row"><span class="label">Vehículo</span><span class="value">${vehLabel(trip.vehiculo)} · ${trip.oferta.vehiculo} · ${trip.oferta.placa}</span></div>
-        <div class="row"><span class="label">Plataforma</span><span class="value">${trip.oferta.plataforma}</span></div>
-        <div class="row"><span class="label">Método de pago</span><span class="value">${metodo}</span></div>
-        <div class="row row-total"><span class="label">Tarifa</span><span class="value">${money(tarifa)}</span></div>
-        <div class="row"><span class="label">Comisión UniX (${pctTexto}%)</span><span class="value">${money(comision)}</span></div>
-        <div class="row"><span class="label">Neto conductor</span><span class="value">${money(tarifa - comision)}</span></div>`;
+      box.textContent = '';
+      const addRow = (lbl, val, extraClass = '') => {
+        const row = document.createElement('div');
+        row.className = 'row' + (extraClass ? ' ' + extraClass : '');
+        const sLbl = document.createElement('span');
+        sLbl.className = 'label';
+        sLbl.textContent = lbl;
+        const sVal = document.createElement('span');
+        sVal.className = 'value';
+        sVal.textContent = String(val == null ? '' : val);
+        row.appendChild(sLbl);
+        row.appendChild(sVal);
+        box.appendChild(row);
+      };
+      addRow('Comprobante', recibo);
+      addRow('Fecha', ahoraTexto());
+      addRow('Origen', nombreOrigen());
+      addRow('Destino', nombreDestino());
+      addRow('Distancia', kmTexto(trip.rutaKm));
+      addRow('Conductor', trip.oferta.conductor);
+      addRow('Vehículo', `${vehLabel(trip.vehiculo)} · ${trip.oferta.vehiculo} · ${trip.oferta.placa}`);
+      addRow('Plataforma', trip.oferta.plataforma);
+      addRow('Método de pago', metodo);
+      addRow('Tarifa', money(tarifaServidor), 'row-total');
+      addRow(`Comisión UniX (${pctTexto}%)`, money(comision));
+      addRow('Neto conductor', money(tarifaServidor - comision));
     }
     UI.goToScreen(8);
   }

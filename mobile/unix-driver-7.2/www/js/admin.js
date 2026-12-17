@@ -30,7 +30,8 @@ const ADMIN = (() => {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 
   function formatoPesos(valor) {
     const num = Math.round(Number(valor) || 0);
@@ -194,11 +195,17 @@ const ADMIN = (() => {
 
     const recientes = state.viajes.slice(0, 8);
     if (!recientes.length) {
-      contRecientes.innerHTML = '<div class="admin-empty">No hay viajes registrados todavía en el sistema.</div>';
+      contRecientes.textContent = '';
+      const empty = document.createElement('div');
+      empty.className = 'admin-empty';
+      empty.textContent = 'No hay viajes registrados todavía en el sistema.';
+      contRecientes.appendChild(empty);
       return;
     }
 
-    contRecientes.innerHTML = recientes.map(v => {
+    contRecientes.textContent = '';
+    const fragRecientes = document.createDocumentFragment();
+    recientes.forEach(v => {
       const plat = nombrePlataforma(v);
       const logo = logoPlataforma(plat);
       const destino = destinoViaje(v);
@@ -206,20 +213,43 @@ const ADMIN = (() => {
       const precio = formatoPesos(precioViaje(v));
       const badge = infoEstadoViaje(v.estado);
 
-      return `<div class="admin-trip-row">
-        <div class="admin-trip-logo-wrap">
-          <img src="${esc(logo)}" alt="${esc(plat)}" class="admin-plat-img">
-        </div>
-        <div class="admin-trip-info">
-          <b>${esc(destino)}</b>
-          <span>${esc(fecha)} · ${esc(plat)}</span>
-        </div>
-        <div class="admin-trip-right">
-          <b class="admin-trip-price">${esc(precio)}</b>
-          <span class="admin-status-pill ${badge.cls}">${esc(badge.label)}</span>
-        </div>
-      </div>`;
-    }).join('');
+      const row = document.createElement('div');
+      row.className = 'admin-trip-row';
+
+      const logoWrap = document.createElement('div');
+      logoWrap.className = 'admin-trip-logo-wrap';
+      const img = document.createElement('img');
+      img.src = logo;
+      img.alt = plat;
+      img.className = 'admin-plat-img';
+      logoWrap.appendChild(img);
+
+      const infoDiv = document.createElement('div');
+      infoDiv.className = 'admin-trip-info';
+      const bDest = document.createElement('b');
+      bDest.textContent = String(destino || '');
+      const spMeta = document.createElement('span');
+      spMeta.textContent = `${fecha} · ${plat}`;
+      infoDiv.appendChild(bDest);
+      infoDiv.appendChild(spMeta);
+
+      const rightDiv = document.createElement('div');
+      rightDiv.className = 'admin-trip-right';
+      const bPrice = document.createElement('b');
+      bPrice.className = 'admin-trip-price';
+      bPrice.textContent = precio;
+      const pill = document.createElement('span');
+      pill.className = `admin-status-pill ${badge.cls}`;
+      pill.textContent = badge.label;
+      rightDiv.appendChild(bPrice);
+      rightDiv.appendChild(pill);
+
+      row.appendChild(logoWrap);
+      row.appendChild(infoDiv);
+      row.appendChild(rightDiv);
+      fragRecientes.appendChild(row);
+    });
+    contRecientes.appendChild(fragRecientes);
   }
 
   /* ============ 2. Render Pestaña USUARIOS ============ */
@@ -641,21 +671,45 @@ const ADMIN = (() => {
         .slice(0, 5);
 
       if (!ranking.length) {
-        contDest.innerHTML = '<div class="admin-empty">Sin datos de destinos solicitados.</div>';
+        contDest.textContent = '';
+        const empty = document.createElement('div');
+        empty.className = 'admin-empty';
+        empty.textContent = 'Sin datos de destinos solicitados.';
+        contDest.appendChild(empty);
       } else {
         const maxViajes = ranking[0][1] || 1;
-        contDest.innerHTML = ranking.map(([barrio, count], idx) => {
+        contDest.textContent = '';
+        const fragDest = document.createDocumentFragment();
+        ranking.forEach(([barrio, count], idx) => {
           const pctBarra = Math.max(12, Math.round((count / maxViajes) * 100));
-          return `<div class="admin-dest-rank-item">
-            <div class="admin-dest-rank-top">
-              <span><b>#${idx + 1}</b> ${esc(barrio)}</span>
-              <b>${count} ${count === 1 ? 'viaje' : 'viajes'}</b>
-            </div>
-            <div class="admin-bar-track">
-              <div class="admin-bar-fill" style="width:${pctBarra}%;"></div>
-            </div>
-          </div>`;
-        }).join('');
+          const item = document.createElement('div');
+          item.className = 'admin-dest-rank-item';
+
+          const top = document.createElement('div');
+          top.className = 'admin-dest-rank-top';
+          const spLbl = document.createElement('span');
+          const bPos = document.createElement('b');
+          bPos.textContent = `#${idx + 1}`;
+          spLbl.appendChild(bPos);
+          spLbl.appendChild(document.createTextNode(` ${barrio}`));
+
+          const bCount = document.createElement('b');
+          bCount.textContent = `${count} ${count === 1 ? 'viaje' : 'viajes'}`;
+          top.appendChild(spLbl);
+          top.appendChild(bCount);
+
+          const track = document.createElement('div');
+          track.className = 'admin-bar-track';
+          const fill = document.createElement('div');
+          fill.className = 'admin-bar-fill';
+          fill.style.width = `${pctBarra}%`;
+          track.appendChild(fill);
+
+          item.appendChild(top);
+          item.appendChild(track);
+          fragDest.appendChild(item);
+        });
+        contDest.appendChild(fragDest);
       }
     }
   }
