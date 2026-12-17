@@ -2,11 +2,14 @@ import os
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from sqlalchemy.exc import DataError, IntegrityError
+from sqlalchemy.orm import Session
 
+from backend.database.conexion import get_db
 from backend.routes import (
     busqueda_routes,
     comision_routes,
@@ -97,4 +100,20 @@ def verificar_salud_api():
     return {
         "status": "ok",
         "service": "UniX Driver API",
+    }
+
+
+@app.get("/ready", tags=["Estado del Sistema"])
+def verificar_disponibilidad_bd(db: Session = Depends(get_db)):
+    """Endpoint de readiness que verifica conectividad activa con la base de datos."""
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Base de datos no disponible.",
+        ) from exc
+    return {
+        "status": "ready",
+        "database": "ok",
     }
