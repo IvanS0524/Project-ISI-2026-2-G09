@@ -38,7 +38,7 @@ def obtener_cors_origins() -> list[str]:
 
 
 app = FastAPI(
-    title="UnixDriver API",
+    title="UniX Driver API",
     description=(
         "API REST para la búsqueda unificada, comparación y solicitud de servicios "
         "de transporte urbano en Cartagena de Indias (Uber, DiDi, inDrive)."
@@ -82,7 +82,7 @@ async def manejar_error_datos(request: Request, exc: DataError):
 
 @app.get("/", tags=["Estado del Sistema"])
 def verificar_estado_api():
-    """Endpoint raíz para comprobar que el servidor de UnixDriver está activo."""
+    """Endpoint raíz para comprobar que el servidor de UniX Driver está activo."""
     return {
         "sistema": "UnixDriver API",
         "estado": "OPERATIVO",
