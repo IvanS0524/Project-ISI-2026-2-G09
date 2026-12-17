@@ -1,10 +1,13 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from backend.database.conexion import get_db
+from backend.models.enums import EstadoUsuario, RolId
+from backend.models.usuario import Usuario
 from backend.schemas.usuario import (
+    AuthRespuesta,
     GoogleAuthSolicitud,
     RecuperacionConfirmar,
     RecuperacionSolicitar,
@@ -14,9 +17,19 @@ from backend.schemas.usuario import (
     UsuarioLogin,
     UsuarioRespuesta,
 )
-from backend.services import usuario_service
+from backend.services import auth_security, usuario_service
 
 router = APIRouter(prefix="/usuarios", tags=["Usuarios y Autenticación"])
+
+
+def _respuesta_auth(usuario: Usuario) -> AuthRespuesta:
+    """Construye la respuesta autenticada preservando campos de usuario y token JWT."""
+    usuario_resp = UsuarioRespuesta.model_validate(usuario)
+    return AuthRespuesta(
+        **usuario_resp.model_dump(),
+        access_token=auth_security.crear_access_token(usuario),
+        token_type="bearer",
+    )
 
 
 @router.get(
@@ -29,6 +42,7 @@ def listar_usuarios(
     id_rol: Optional[int] = Query(default=None),
     estado: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
+    current_admin: Usuario = Depends(auth_security.require_admin),
 ):
     """Lista todos los usuarios registrados, permitiendo filtrar opcionalmente por rol o estado."""
     return usuario_service.listar_todos_los_usuarios(
@@ -38,41 +52,44 @@ def listar_usuarios(
 
 @router.post(
     "/registro",
-    response_model=UsuarioRespuesta,
+    response_model=AuthRespuesta,
     status_code=status.HTTP_201_CREATED,
-    summary="Registrar un nuevo usuario (DSS01P)",
+    summary="Registrar un nuevo usuario pasajero (DSS01P)",
 )
 def registrar_usuario(
     datos: UsuarioCrear, db: Session = Depends(get_db)
 ):
-    """Registra un nuevo pasajero o administrador validando que el correo sea único."""
-    return usuario_service.registrar_usuario(db, datos)
+    """Registra un nuevo pasajero validando que el correo sea único y emite JWT."""
+    usuario = usuario_service.registrar_usuario(db, datos)
+    return _respuesta_auth(usuario)
 
 
 @router.post(
     "/login",
-    response_model=UsuarioRespuesta,
+    response_model=AuthRespuesta,
     status_code=status.HTTP_200_OK,
     summary="Iniciar sesión (DSS02P)",
 )
 def iniciar_sesion(
     credenciales: UsuarioLogin, db: Session = Depends(get_db)
 ):
-    """Autentica las credenciales del usuario y devuelve su perfil público."""
-    return usuario_service.autenticar_usuario(db, credenciales)
+    """Autentica las credenciales del usuario y devuelve su perfil junto al JWT."""
+    usuario = usuario_service.autenticar_usuario(db, credenciales)
+    return _respuesta_auth(usuario)
 
 
 @router.post(
     "/auth/google",
-    response_model=UsuarioRespuesta,
+    response_model=AuthRespuesta,
     status_code=status.HTTP_200_OK,
     summary="Autenticar o registrar usuario con Google OAuth 2.0",
 )
 def autenticar_con_google(
     datos: GoogleAuthSolicitud, db: Session = Depends(get_db)
 ):
-    """Verifica el id_token de Google y autentica o registra automáticamente al pasajero en RDS."""
-    return usuario_service.autenticar_con_google(db, datos.id_token)
+    """Verifica el id_token de Google, autentica o registra al pasajero y emite JWT."""
+    usuario = usuario_service.autenticar_con_google(db, datos.id_token)
+    return _respuesta_auth(usuario)
 
 
 @router.post(
@@ -107,8 +124,13 @@ def confirmar_recuperacion(
     status_code=status.HTTP_200_OK,
     summary="Consultar perfil de usuario (DSS03P)",
 )
-def obtener_perfil(id_usuario: int, db: Session = Depends(get_db)):
-    """Obtiene la información del perfil de un usuario por su identificador."""
+def obtener_perfil(
+    id_usuario: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(auth_security.get_current_user),
+):
+    """Obtiene la información del perfil de un usuario (propietario o Administrador)."""
+    auth_security.verificar_propietario_o_admin(current_user, id_usuario)
     return usuario_service.obtener_perfil_usuario(db, id_usuario)
 
 
@@ -118,8 +140,14 @@ def obtener_perfil(id_usuario: int, db: Session = Depends(get_db)):
     status_code=status.HTTP_200_OK,
     summary="Actualizar perfil de usuario (DSS03P)",
 )
-def actualizar_perfil(id_usuario: int, datos: UsuarioActualizar, db: Session = Depends(get_db),):
-    """Actualiza los datos básicos del perfil del usuario (nombre, teléfono, fecha de nacimiento)."""
+def actualizar_perfil(
+    id_usuario: int,
+    datos: UsuarioActualizar,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(auth_security.get_current_user),
+):
+    """Actualiza los datos básicos del perfil del usuario (propietario o Administrador)."""
+    auth_security.verificar_propietario_o_admin(current_user, id_usuario)
     return usuario_service.actualizar_perfil_usuario(db, id_usuario, datos)
 
 
@@ -133,6 +161,13 @@ def actualizar_estado_usuario(
     id_usuario: int,
     datos: UsuarioEstadoActualizar,
     db: Session = Depends(get_db),
+    current_user: Usuario = Depends(auth_security.get_current_user),
 ):
-    """Permite al administrador cambiar el estado de la cuenta de un usuario."""
+    """Permite al administrador cambiar el estado de cualquier usuario, o al pasajero desactivar su propia cuenta."""
+    if int(current_user.id_rol) != int(RolId.ADMINISTRADOR):
+        if int(current_user.id_usuario) != int(id_usuario) or datos.estado != EstadoUsuario.INACTIVO:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Solo un administrador puede cambiar el estado de terceros o suspender/reactivar cuentas.",
+            )
     return usuario_service.cambiar_estado_usuario(db, id_usuario, datos)

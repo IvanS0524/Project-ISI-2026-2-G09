@@ -91,7 +91,7 @@ class BusquedaCrear(BaseModel):
         max_length=255,
         examples=["Centro Histórico - Torre del Reloj"],
     )
-    id_usuario: int = Field(..., gt=0, examples=[1])
+    id_usuario: Optional[int] = Field(default=None, gt=0, examples=[1])
     tipo_vehiculo: TipoVehiculo = Field(
         default=TipoVehiculo.CARRO,
         examples=["CARRO", "MOTO"],

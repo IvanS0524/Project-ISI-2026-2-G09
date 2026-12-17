@@ -20,15 +20,17 @@ if USE_RDS_IAM:
     DATABASE_URL = f"postgresql://{RDS_USER}@{RDS_HOST}:{RDS_PORT}/{RDS_DB}?sslmode=require"
     engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
+    _rds_kwargs: dict[str, str] = {"region_name": AWS_REGION}
+    _aws_access_key_id = os.getenv("AWS_ACCESS_KEY_ID", "").strip()
+    _aws_secret_access_key = os.getenv("AWS_SECRET_ACCESS_KEY", "").strip()
+    if _aws_access_key_id and _aws_secret_access_key:
+        _rds_kwargs["aws_access_key_id"] = _aws_access_key_id
+        _rds_kwargs["aws_secret_access_key"] = _aws_secret_access_key
+    _rds_client = boto3.client("rds", **_rds_kwargs)
+
     @event.listens_for(engine, "do_connect")
     def generar_token_iam_rds(dialect, conn_rec, cargs, cparams):
-        rds_client = boto3.client(
-            "rds",
-            aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID", "").strip(),
-            aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY", "").strip(),
-            region_name=AWS_REGION,
-        )
-        cparams["password"] = rds_client.generate_db_auth_token(
+        cparams["password"] = _rds_client.generate_db_auth_token(
             DBHostname=RDS_HOST,
             Port=RDS_PORT,
             DBUsername=RDS_USER,

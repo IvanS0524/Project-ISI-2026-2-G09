@@ -4,12 +4,14 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from backend.database.conexion import get_db
+from backend.models.enums import RolId
+from backend.models.usuario import Usuario
 from backend.schemas.viaje import (
     ViajeActualizarEstado,
     ViajeCrear,
     ViajeRespuesta,
 )
-from backend.services import viaje_service
+from backend.services import auth_security, viaje_service
 
 router = APIRouter(prefix="/viajes", tags=["Viajes e Historial"])
 
@@ -23,6 +25,7 @@ router = APIRouter(prefix="/viajes", tags=["Viajes e Historial"])
 def listar_todos_los_viajes(
     estado: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
+    current_admin: Usuario = Depends(auth_security.require_admin),
 ):
     """Lista todos los viajes del sistema con detalles de oferta, conductor, vehículo y origen/destino."""
     return viaje_service.listar_viajes_sistema(db, estado=estado)
@@ -34,9 +37,18 @@ def listar_todos_los_viajes(
     status_code=status.HTTP_201_CREATED,
     summary="Solicitar viaje seleccionando una oferta (DSS05P)",
 )
-def solicitar_viaje(datos: ViajeCrear, db: Session = Depends(get_db)):
-    """Registra la selección de una oferta y crea el viaje en estado 'SOLICITADO'."""
-    return viaje_service.solicitar_viaje(db, datos)
+def solicitar_viaje(
+    datos: ViajeCrear,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(auth_security.get_current_user),
+):
+    """Registra la selección de una oferta perteneciente al usuario autenticado y crea el viaje."""
+    return viaje_service.solicitar_viaje(
+        db,
+        datos,
+        id_usuario_solicitante=current_user.id_usuario,
+        es_admin=int(current_user.id_rol) == int(RolId.ADMINISTRADOR),
+    )
 
 
 @router.get(
@@ -46,9 +58,12 @@ def solicitar_viaje(datos: ViajeCrear, db: Session = Depends(get_db)):
     summary="Consultar historial de viajes de un pasajero (DSS06P)",
 )
 def consultar_historial_pasajero(
-    id_usuario: int, db: Session = Depends(get_db)
+    id_usuario: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(auth_security.get_current_user),
 ):
-    """Lista todos los viajes asociados a un pasajero con los detalles de la oferta, conductor y vehículo."""
+    """Lista el historial de viajes del pasajero verificando propietario o Administrador."""
+    auth_security.verificar_propietario_o_admin(current_user, id_usuario)
     return viaje_service.consultar_historial_usuario(db, id_usuario)
 
 
@@ -58,9 +73,18 @@ def consultar_historial_pasajero(
     status_code=status.HTTP_200_OK,
     summary="Consultar detalle y estado de un viaje",
 )
-def obtener_detalle_viaje(id_viaje: int, db: Session = Depends(get_db)):
-    """Obtiene la información actual de un viaje específico por su ID."""
-    return viaje_service.obtener_viaje(db, id_viaje)
+def obtener_detalle_viaje(
+    id_viaje: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(auth_security.get_current_user),
+):
+    """Obtiene la información actual de un viaje verificando propietario o Administrador."""
+    return viaje_service.obtener_viaje(
+        db,
+        id_viaje,
+        id_usuario_solicitante=current_user.id_usuario,
+        es_admin=int(current_user.id_rol) == int(RolId.ADMINISTRADOR),
+    )
 
 
 @router.patch(
@@ -73,6 +97,13 @@ def actualizar_estado_del_viaje(
     id_viaje: int,
     datos: ViajeActualizarEstado,
     db: Session = Depends(get_db),
+    current_user: Usuario = Depends(auth_security.get_current_user),
 ):
-    """Actualiza el ciclo de vida del viaje. Al pasar a 'COMPLETADO', genera automáticamente la comisión."""
-    return viaje_service.actualizar_estado_viaje(db, id_viaje, datos)
+    """Actualiza el ciclo de vida del viaje verificando propiedad o Administrador."""
+    return viaje_service.actualizar_estado_viaje(
+        db,
+        id_viaje,
+        datos,
+        id_usuario_solicitante=current_user.id_usuario,
+        es_admin=int(current_user.id_rol) == int(RolId.ADMINISTRADOR),
+    )

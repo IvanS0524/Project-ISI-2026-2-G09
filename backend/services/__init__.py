@@ -1,4 +1,5 @@
 from backend.services import (
+    auth_security,
     busqueda_service,
     comision_service,
     email_service,
@@ -9,6 +10,7 @@ from backend.services import (
 )
 
 __all__ = [
+    "auth_security",
     "usuario_service",
     "busqueda_service",
     "viaje_service",

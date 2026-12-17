@@ -2,12 +2,13 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
 from backend.database.conexion import get_db
+from backend.models.usuario import Usuario
 from backend.schemas.comision import (
     ComisionRespuesta,
     ConfiguracionComisionCrear,
     ConfiguracionComisionRespuesta,
 )
-from backend.services import comision_service
+from backend.services import auth_security, comision_service
 
 router = APIRouter(
     prefix="/comisiones", tags=["Comisiones (Administración)"]
@@ -31,7 +32,10 @@ def obtener_configuracion_vigente(db: Session = Depends(get_db)):
     status_code=status.HTTP_200_OK,
     summary="Consultar historial de configuraciones de comisión (Administrador)",
 )
-def listar_historial_configuraciones(db: Session = Depends(get_db)):
+def listar_historial_configuraciones(
+    db: Session = Depends(get_db),
+    current_admin: Usuario = Depends(auth_security.require_admin),
+):
     """Devuelve todas las configuraciones de porcentaje de comisión ordenadas de la más reciente a la más antigua."""
     return comision_service.listar_historial_configuraciones(db)
 
@@ -43,10 +47,15 @@ def listar_historial_configuraciones(db: Session = Depends(get_db)):
     summary="Crear una nueva configuración de comisión (Administrador)",
 )
 def configurar_comision(
-    datos: ConfiguracionComisionCrear, db: Session = Depends(get_db)
+    datos: ConfiguracionComisionCrear,
+    db: Session = Depends(get_db),
+    current_admin: Usuario = Depends(auth_security.require_admin),
 ):
-    """Permite a un usuario con rol ADMINISTRADOR registrar un nuevo porcentaje de comisión."""
-    return comision_service.crear_nueva_configuracion(db, datos)
+    """Permite al ADMINISTRADOR autenticado registrar un nuevo porcentaje de comisión."""
+    datos_seguros = datos.model_copy(
+        update={"id_administrador": current_admin.id_usuario}
+    )
+    return comision_service.crear_nueva_configuracion(db, datos_seguros)
 
 
 @router.get(
@@ -55,6 +64,9 @@ def configurar_comision(
     status_code=status.HTTP_200_OK,
     summary="Listar todas las comisiones generadas con monto calculado",
 )
-def listar_comisiones_generadas(db: Session = Depends(get_db)):
+def listar_comisiones_generadas(
+    db: Session = Depends(get_db),
+    current_admin: Usuario = Depends(auth_security.require_admin),
+):
     """Devuelve el listado de comisiones por viaje incluyendo el cálculo dinámico de 'monto_calculado'."""
     return comision_service.listar_todas_las_comisiones(db)

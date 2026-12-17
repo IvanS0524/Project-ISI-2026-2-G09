@@ -52,8 +52,12 @@ const mockViajes = [
 const patchViajesLog = [];
 let simularFalloPago = false;
 let forzarComisionesAnuladas = false;
+let forzar401EnHistorial = false;
+const authHeadersVistos = [];
 w.fetch = async (url, opts = {}) => {
   const u = String(url);
+  const authHdr = (opts && opts.headers && (opts.headers.Authorization || opts.headers.authorization)) || null;
+  if (authHdr) authHeadersVistos.push({ url: u, auth: authHdr });
   if (u.includes('router.project-osrm.org')) {
     return {
       ok: true,
@@ -94,7 +98,7 @@ w.fetch = async (url, opts = {}) => {
     if (dbUsuarios.has(correo)) return { ok: false, status: 400, json: async () => ({ detail: 'Ya existe una cuenta con ese correo.' }) };
     const nuevo = { id_usuario: seqUsuario++, nombre: body.nombre, correo, contrasena: body.contrasena, id_rol: 1, estado: 'ACTIVO' };
     dbUsuarios.set(correo, nuevo);
-    return { ok: true, status: 201, json: async () => ({ id_usuario: nuevo.id_usuario, nombre: nuevo.nombre, correo: nuevo.correo, id_rol: 1, estado: 'ACTIVO' }) };
+    return { ok: true, status: 201, json: async () => ({ id_usuario: nuevo.id_usuario, nombre: nuevo.nombre, correo: nuevo.correo, id_rol: 1, estado: 'ACTIVO', access_token: `jwt-token-${nuevo.id_usuario}`, token_type: 'bearer' }) };
   }
   if (u.endsWith('/usuarios/login')) {
     const body = JSON.parse(opts.body || '{}');
@@ -102,7 +106,7 @@ w.fetch = async (url, opts = {}) => {
     const usr = dbUsuarios.get(correo);
     if (!usr) return { ok: false, status: 404, json: async () => ({ detail: 'No hay ninguna cuenta con ese correo.' }) };
     if (body.contrasena !== usr.contrasena) return { ok: false, status: 401, json: async () => ({ detail: 'Contraseña incorrecta.' }) };
-    return { ok: true, status: 200, json: async () => ({ id_usuario: usr.id_usuario, nombre: usr.nombre, correo: usr.correo, id_rol: usr.id_rol || 1, estado: usr.estado || 'ACTIVO' }) };
+    return { ok: true, status: 200, json: async () => ({ id_usuario: usr.id_usuario, nombre: usr.nombre, correo: usr.correo, id_rol: usr.id_rol || 1, estado: usr.estado || 'ACTIVO', access_token: `jwt-token-${usr.id_usuario}`, token_type: 'bearer' }) };
   }
   if (/\/usuarios\/(\?|$)/.test(u)) {
     return { ok: true, status: 200, json: async () => [...dbUsuarios.values()] };
@@ -135,6 +139,9 @@ w.fetch = async (url, opts = {}) => {
   }
   const mViajesUsr = u.match(/\/viajes\/usuario\/(\d+)$/);
   if (mViajesUsr) {
+    if (forzar401EnHistorial) {
+      return { ok: false, status: 401, json: async () => ({ detail: 'El token de sesión ha expirado.' }) };
+    }
     const id = Number(mViajesUsr[1]);
     return {
       ok: true,
@@ -617,11 +624,28 @@ t('confirmar pago envía PATCH COMPLETADO y refleja Comisión UniX (4.4%) en com
 w.confirm = () => true;
 w.eval('UI.abrirCuenta()'); await new Promise(r => setTimeout(r, 80));
 click($('btnDeleteAccount')); await new Promise(r => setTimeout(r, 120));
-t('#btnDeleteAccount marca usuario como INACTIVO en backend y cierra sesión',
+t('#btnDeleteAccount marca usuario como INACTIVO en backend, limpia JWT y cierra sesión',
   dbUsuarios.get('luis@correo.com').estado === 'INACTIVO' &&
   !w.localStorage.getItem('unixdriver.sesion.v2') &&
+  !w.localStorage.getItem('unixdriver.auth.token.v1') &&
   $('screen0').classList.contains('active'));
 await w.eval("window.apiService.cambiarEstadoUsuario(1, 'ACTIVO')");
+
+// Verificar envío de Authorization Bearer en rutas protegidas y auto-logout limpio ante 401
+t('llamadas protegidas enviaron Authorization Bearer JWT',
+  authHeadersVistos.some(h => /\/viajes\/usuario\/1$/.test(h.url) && /^Bearer jwt-token-1$/.test(h.auth)) &&
+  authHeadersVistos.some(h => /\/comisiones\/configuracion$/.test(h.url) && /^Bearer jwt-token-99$/.test(h.auth)));
+$('aEmail').value = 'luis@correo.com'; $('aPass').value = 'clave123'; click($('authBtn'));
+await new Promise(r => setTimeout(r, 220));
+forzar401EnHistorial = true;
+await w.eval('UI.sincronizarHistorialDesdeAws(1)');
+forzar401EnHistorial = false;
+await new Promise(r => setTimeout(r, 60));
+t('respuesta 401 en endpoint protegido limpia token/sesión y regresa al login',
+  !w.localStorage.getItem('unixdriver.auth.token.v1') &&
+  !w.localStorage.getItem('unixdriver.sesion.v2') &&
+  $('screen0').classList.contains('active') &&
+  /expirado/i.test($('authNotice').textContent));
 
 // Verificar Admin: botón Guardar cambios estilizado, animación recarga y toast
 w.eval('AUTH.cerrarSesion()'); await new Promise(r => setTimeout(r, 40));

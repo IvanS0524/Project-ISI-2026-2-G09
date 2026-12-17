@@ -15,7 +15,15 @@
 
 (function (global) {
   const LS_API_URL = 'unixdriver.api.url';
+  const LS_API_TOKEN = 'unixdriver.auth.token.v1';
   const DEFAULT_API_URL = 'http://localhost:8000';
+  const RUTAS_SIN_AUTO_LOGOUT_401 = [
+    '/usuarios/login',
+    '/usuarios/registro',
+    '/usuarios/auth/google',
+    '/usuarios/recuperar/solicitar',
+    '/usuarios/recuperar/confirmar'
+  ];
 
   function obtenerConfigApi() {
     const cfg = (global.UNIX_CONFIG && global.UNIX_CONFIG.api) || {};
@@ -49,7 +57,54 @@
 
   let urlActiva = obtenerConfigApi().url;
   let estadoConexion = { conectado: false, url: urlActiva, ultimaVerificacion: null };
+  let authToken = '';
+  try {
+    const t = global.localStorage ? global.localStorage.getItem(LS_API_TOKEN) : '';
+    if (typeof t === 'string' && t.trim()) authToken = t.trim();
+  } catch (_) {}
+  let unauthorizedHandler = null;
   global.UNIX_API_URL = urlActiva;
+
+  function setToken(token) {
+    const limpio = (typeof token === 'string') ? token.trim() : '';
+    authToken = limpio;
+    try {
+      if (global.localStorage) {
+        if (limpio) global.localStorage.setItem(LS_API_TOKEN, limpio);
+        else global.localStorage.removeItem(LS_API_TOKEN);
+      }
+    } catch (_) {}
+    return authToken;
+  }
+
+  function getToken() {
+    if (authToken) return authToken;
+    try {
+      const guardado = global.localStorage ? global.localStorage.getItem(LS_API_TOKEN) : '';
+      if (typeof guardado === 'string' && guardado.trim()) {
+        authToken = guardado.trim();
+        return authToken;
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  function clearToken() {
+    authToken = '';
+    try {
+      if (global.localStorage) global.localStorage.removeItem(LS_API_TOKEN);
+    } catch (_) {}
+  }
+
+  function onUnauthorized(cb) {
+    unauthorizedHandler = typeof cb === 'function' ? cb : null;
+  }
+
+  function debeManejar401(ruta, opciones) {
+    if (opciones && opciones.skipAuth) return false;
+    const r = String(ruta || '').split('?')[0];
+    return !RUTAS_SIN_AUTO_LOGOUT_401.some(p => r === p || r.endsWith(p));
+  }
 
   /**
    * Realiza una petición HTTP con timeout hacia el endpoint configurado.
@@ -71,9 +126,18 @@
     }
 
     try {
+      const headers = Object.assign(
+        { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        opciones.headers || {}
+      );
+      const tokenActual = getToken();
+      if (tokenActual && !(opciones && opciones.skipAuth) && !headers.Authorization && !headers.authorization) {
+        headers.Authorization = 'Bearer ' + tokenActual;
+      }
+
       const fetchOpts = {
         method: metodo,
-        headers: Object.assign({ 'Content-Type': 'application/json', 'Accept': 'application/json' }, opciones.headers || {})
+        headers
       };
       if (opciones.body != null) {
         fetchOpts.body = typeof opciones.body === 'string' ? opciones.body : JSON.stringify(opciones.body);
@@ -87,6 +151,18 @@
       urlActiva = host;
       global.UNIX_API_URL = host;
       estadoConexion = { conectado: true, url: host, ultimaVerificacion: new Date().toISOString() };
+
+      if (resp.status === 401 && debeManejar401(ruta, opciones)) {
+        clearToken();
+        if (typeof unauthorizedHandler === 'function') {
+          try { unauthorizedHandler({ ruta, status: resp.status, data }); } catch (_) {}
+        }
+        try {
+          if (typeof global.dispatchEvent === 'function' && typeof global.CustomEvent === 'function') {
+            global.dispatchEvent(new global.CustomEvent('unix:unauthorized', { detail: { ruta, status: resp.status } }));
+          }
+        } catch (_) {}
+      }
 
       return { ok: resp.ok, status: resp.status, data, redError: false, url: host };
     } catch (_) {
@@ -110,6 +186,11 @@
   const apiService = {
     get baseUrl() { return urlActiva; },
     get estado() { return estadoConexion; },
+
+    setToken,
+    getToken,
+    clearToken,
+    onUnauthorized,
 
     setBaseUrl(nuevaUrl) {
       if (!nuevaUrl) return urlActiva;
@@ -147,8 +228,7 @@
           correo: String(datosUsuario.correo || datosUsuario.email || '').trim().toLowerCase(),
           contrasena: String(datosUsuario.contrasena || datosUsuario.pass || ''),
           telefono: datosUsuario.telefono || null,
-          fecha_nacimiento: datosUsuario.fecha_nacimiento || null,
-          id_rol: Number(datosUsuario.id_rol) || 1
+          fecha_nacimiento: datosUsuario.fecha_nacimiento || null
         }
       });
       if (!res.ok) throw new Error(extraerError(res, 'Error al registrar usuario'));
@@ -398,15 +478,19 @@
     },
 
     // 16. Crear nueva configuración de comisión activa (POST /comisiones/configuracion)
-    async crearConfiguracionComision({ porcentaje, id_administrador }) {
+    async crearConfiguracionComision({ porcentaje, id_administrador } = {}) {
+      const cuerpo = {
+        porcentaje: Number(porcentaje),
+        fecha_inicio: new Date().toISOString(),
+        estado: 'ACTIVA'
+      };
+      const idAdminNum = Number(id_administrador);
+      if (Number.isFinite(idAdminNum) && idAdminNum > 0) {
+        cuerpo.id_administrador = idAdminNum;
+      }
       const res = await peticion('/comisiones/configuracion', {
         method: 'POST',
-        body: {
-          porcentaje: Number(porcentaje),
-          fecha_inicio: new Date().toISOString(),
-          estado: 'ACTIVA',
-          id_administrador: Number(id_administrador)
-        }
+        body: cuerpo
       });
       if (!res.ok) {
         throw new Error(extraerError(res, 'No se pudo guardar la nueva configuración de comisión'));

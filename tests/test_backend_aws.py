@@ -254,8 +254,9 @@ def test_limpiar_viajes_solicitados_huerfanos():
 
 
 def test_recuperacion_contrasena_exito_incorrecto_y_expirado(monkeypatch):
-    """Valida envío de código por Brevo (mock), código incorrecto, éxito SHA-256 y expiración."""
-    usuario_service._CODIGOS_RECUPERACION.clear()
+    """Valida recuperación segura (anti-enumeración, cooldown, HMAC, bcrypt y expiración)."""
+    with usuario_service._CODIGOS_LOCK:
+        usuario_service._CODIGOS_RECUPERACION.clear()
     monkeypatch.setenv("BREVO_API_KEY", "xkeysib-test-fake-key")
     monkeypatch.setenv("BREVO_SENDER_EMAIL", "no-reply@unixdriver.com")
     monkeypatch.setenv("BREVO_SENDER_NAME", "UniX Driver")
@@ -316,26 +317,36 @@ def test_recuperacion_contrasena_exito_incorrecto_y_expirado(monkeypatch):
         fake_actualizar_pass,
     )
 
-    # 0. Correo no registrado -> 404 con mensaje exacto
-    with pytest.raises(HTTPException) as exc_404:
-        usuario_service.solicitar_recuperacion_contrasena(None, "inexistente@correo.com")
-    assert exc_404.value.status_code == 404
-    assert (
-        exc_404.value.detail
-        == "No existe ninguna cuenta registrada con ese correo electrónico."
+    # 0. Correo no registrado -> 200 OK genérico (anti-enumeración) sin enviar correo Brevo
+    resp_inex = usuario_service.solicitar_recuperacion_contrasena(
+        None, "inexistente@correo.com"
     )
+    assert resp_inex["ok"] is True
+    assert resp_inex["mensaje"] == usuario_service.MENSAJE_RECUPERACION_GENERICO
+    assert len(peticiones_brevo) == 0
 
-    # 1. Solicitud exitosa -> llama a Brevo y guarda código de 6 dígitos
+    # 1. Solicitud exitosa -> llama a Brevo y guarda código hasheado (nunca en texto plano)
     resp_sol = usuario_service.solicitar_recuperacion_contrasena(None, "ANA@CORREO.COM")
     assert resp_sol["ok"] is True
+    assert resp_sol["mensaje"] == usuario_service.MENSAJE_RECUPERACION_GENERICO
     assert len(peticiones_brevo) == 1
     assert peticiones_brevo[0]["url"] == email_service.BREVO_SMTP_EMAIL_URL
     assert peticiones_brevo[0]["headers"].get("Api-key") == "xkeysib-test-fake-key"
 
-    registro = usuario_service._CODIGOS_RECUPERACION["ana@correo.com"]
-    codigo_real = registro["codigo"]
-    assert len(codigo_real) == 6 and codigo_real.isdigit()
-    assert codigo_real in peticiones_brevo[0]["body"]["htmlContent"]
+    import re as _re
+    match_otp = _re.search(r">(\d{6})<", peticiones_brevo[0]["body"]["htmlContent"])
+    assert match_otp is not None
+    codigo_real = match_otp.group(1)
+
+    with usuario_service._CODIGOS_LOCK:
+        registro = usuario_service._CODIGOS_RECUPERACION["ana@correo.com"]
+        assert "codigo" not in registro
+        assert registro["codigo_hash"] and registro["codigo_hash"] != codigo_real
+
+    # Cooldown de 60s impide reenvío inmediato -> 429
+    with pytest.raises(HTTPException) as exc_cd:
+        usuario_service.solicitar_recuperacion_contrasena(None, "ana@correo.com")
+    assert exc_cd.value.status_code == 429
 
     # 2. Código incorrecto -> 400 e incrementa intentos
     codigo_malo = "000000" if codigo_real != "000000" else "999999"
@@ -346,32 +357,35 @@ def test_recuperacion_contrasena_exito_incorrecto_y_expirado(monkeypatch):
     assert exc_bad.value.status_code == 400
     assert usuario_service._CODIGOS_RECUPERACION["ana@correo.com"]["intentos"] == 1
 
-    # 3. Código correcto -> actualiza contraseña en SHA-256 y limpia memoria
+    # 3. Código correcto -> actualiza contraseña en bcrypt y limpia memoria
     resp_ok = usuario_service.confirmar_recuperacion_contrasena(
         None, "ana@correo.com", codigo_real, "NuevaClave123"
     )
     assert resp_ok["ok"] is True
     assert "ana@correo.com" not in usuario_service._CODIGOS_RECUPERACION
-    assert hashes_guardados == [
-        (42, usuario_service._encriptar_contrasena("NuevaClave123"))
-    ]
+    assert len(hashes_guardados) == 1
+    assert hashes_guardados[0][0] == 42
+    assert hashes_guardados[0][1].startswith("$2b$")
+    assert usuario_service._verificar_contrasena("NuevaClave123", hashes_guardados[0][1])
 
     # 4. Código expirado -> 400 y elimina registro vencido
-    usuario_service._CODIGOS_RECUPERACION["ana@correo.com"] = {
-        "codigo": "654321",
-        "expira_en": time.time() - 5,
-        "intentos": 0,
-        "id_usuario": 42,
-    }
+    with usuario_service._CODIGOS_LOCK:
+        usuario_service._CODIGOS_RECUPERACION["ana@correo.com"] = {
+            "codigo_hash": usuario_service._hash_codigo_recuperacion("ana@correo.com", "654321"),
+            "expira_en": time.time() - 5,
+            "solicitado_en": time.time() - 120,
+            "intentos": 0,
+            "id_usuario": 42,
+        }
     with pytest.raises(HTTPException) as exc_exp:
         usuario_service.confirmar_recuperacion_contrasena(
             None, "ana@correo.com", "654321", "OtraClave123"
         )
     assert exc_exp.value.status_code == 400
-    assert "expirado" in exc_exp.value.detail.lower()
+    assert "expirado" in exc_exp.value.detail.lower() or "activa" in exc_exp.value.detail.lower()
     assert "ana@correo.com" not in usuario_service._CODIGOS_RECUPERACION
 
-    # 5. Brevo sin configurar -> 503 sin exponer secretos
+    # 5. Brevo sin configurar -> 503 sin dejar código guardado
     monkeypatch.delenv("BREVO_API_KEY", raising=False)
     with pytest.raises(HTTPException) as exc_503:
         usuario_service.solicitar_recuperacion_contrasena(None, "ana@correo.com")
@@ -380,29 +394,19 @@ def test_recuperacion_contrasena_exito_incorrecto_y_expirado(monkeypatch):
 
 
 def test_autenticar_con_google_nuevo_existente_y_errores(monkeypatch):
-    """Valida autenticación con Google OAuth 2.0 (registro automático, existente, inactivo y errores de token)."""
+    """Valida Google OAuth 2.0 con google-auth (registro, existente, inactivo, aud, email y CLIENT_ID vacío)."""
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "client-unix-test.apps.googleusercontent.com")
     almacen = {}
     siguiente_id = {"n": 100}
     token_payload_actual = {}
 
-    class FakeGoogleResponse:
-        def __init__(self, payload):
-            self._payload = payload
-
-        def read(self):
-            return json.dumps(self._payload).encode("utf-8")
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc, tb):
-            return False
+    def fake_verify_oauth2_token(token, request, audience=None):
+        return dict(token_payload_actual)
 
     monkeypatch.setattr(
-        usuario_service,
-        "urlopen",
-        lambda req, timeout=8: FakeGoogleResponse(token_payload_actual),
+        usuario_service.google_id_token,
+        "verify_oauth2_token",
+        fake_verify_oauth2_token,
     )
     monkeypatch.setattr(
         usuario_repository,
@@ -437,12 +441,13 @@ def test_autenticar_con_google_nuevo_existente_y_errores(monkeypatch):
 
     monkeypatch.setattr(usuario_repository, "crear_usuario", fake_crear_usuario)
 
-    # 1. Usuario nuevo -> se registra automáticamente con id_rol=1 y estado ACTIVO
+    # 1. Usuario nuevo -> se registra automáticamente con id_rol=1, estado ACTIVO y hash bcrypt
     token_payload_actual.clear()
     token_payload_actual.update(
         {
+            "iss": "https://accounts.google.com",
             "email": "Laura.Gomez@gmail.com",
-            "email_verified": "true",
+            "email_verified": True,
             "name": "Laura Gómez",
             "aud": "client-unix-test.apps.googleusercontent.com",
         }
@@ -454,7 +459,7 @@ def test_autenticar_con_google_nuevo_existente_y_errores(monkeypatch):
     assert u_nuevo.id_rol == 1
     assert u_nuevo.estado == EstadoUsuario.ACTIVO.value
     assert u_nuevo.telefono is None
-    assert len(u_nuevo.contrasena) == 64
+    assert u_nuevo.contrasena.startswith("$2b$")
 
     # 2. Usuario ya existente ACTIVO -> retorna el mismo sin duplicarlo
     u_rep = usuario_service.autenticar_con_google(None, "x" * 32)
@@ -475,10 +480,16 @@ def test_autenticar_con_google_nuevo_existente_y_errores(monkeypatch):
 
     # 5. email_verified != true -> 401
     token_payload_actual["aud"] = "client-unix-test.apps.googleusercontent.com"
-    token_payload_actual["email_verified"] = "false"
+    token_payload_actual["email_verified"] = False
     with pytest.raises(HTTPException) as exc_unverified:
         usuario_service.autenticar_con_google(None, "x" * 32)
     assert exc_unverified.value.status_code == 401
+
+    # 6. GOOGLE_CLIENT_ID vacío -> 503 obligatorio
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "")
+    with pytest.raises(HTTPException) as exc_no_cfg:
+        usuario_service.autenticar_con_google(None, "x" * 32)
+    assert exc_no_cfg.value.status_code == 503
 
 
 # =====================================================================
