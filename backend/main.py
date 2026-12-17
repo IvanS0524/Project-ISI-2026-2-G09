@@ -84,7 +84,7 @@ async def manejar_error_datos(request: Request, exc: DataError):
 def verificar_estado_api():
     """Endpoint raíz para comprobar que el servidor de UniX Driver está activo."""
     return {
-        "sistema": "UnixDriver API",
+        "sistema": "UniX Driver API",
         "estado": "OPERATIVO",
         "ciudad": "Cartagena de Indias, Colombia",
         "documentacion": "/docs",
