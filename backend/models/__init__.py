@@ -20,6 +20,7 @@ from backend.models.enums import (
     EstadoViaje,
     PlataformaSoportada,
     RolId,
+    TipoVehiculo,
 )
 
 __all__ = [
@@ -42,5 +43,6 @@ __all__ = [
     "EstadoComision",
     "RolId",
     "PlataformaSoportada",
+    "TipoVehiculo",
     "PLATAFORMAS_SOPORTADAS",
 ]

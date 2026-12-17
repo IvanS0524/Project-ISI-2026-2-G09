@@ -19,6 +19,7 @@ from backend.models import (
     EstadoViaje,
     PlataformaSoportada,
     RolId,
+    TipoVehiculo,
 )
 from backend.models.viaje import Viaje
 from backend.schemas.busqueda import BusquedaCrear
@@ -326,7 +327,7 @@ def test_transaccion_atomica_hace_rollback_si_falla_paso_intermedio(monkeypatch)
     monkeypatch.setattr(
         busqueda_service.busqueda_repository,
         "listar_vehiculos",
-        lambda db: [SimpleNamespace(id_vehiculo=1)],
+        lambda db, tipo_vehiculo=None: [SimpleNamespace(id_vehiculo=1, tipo="Economico")],
     )
     monkeypatch.setattr(
         busqueda_service,
@@ -389,3 +390,135 @@ def test_transaccion_atomica_hace_rollback_si_falla_paso_intermedio(monkeypatch)
     with pytest.raises(RuntimeError):
         viaje_service.solicitar_viaje(None, ViajeCrear(id_oferta=3))
     assert estado_tx_viaje == {"commits": 0, "rollbacks": 1}
+
+
+def test_busqueda_tipo_vehiculo_eta_y_ranking_multicriterio(monkeypatch):
+    """Valida BusquedaCrear.tipo_vehiculo, cálculo Moto/Carro, eta_llegada y ordenamiento unificado."""
+    b_default = BusquedaCrear(origen="Manga", destino="Centro", id_usuario=1)
+    assert b_default.tipo_vehiculo == TipoVehiculo.CARRO
+
+    b_moto = BusquedaCrear(origen="Manga", destino="Centro", id_usuario=1, tipo_vehiculo="moto")
+    assert b_moto.tipo_vehiculo == TipoVehiculo.MOTO
+
+    with pytest.raises(ValidationError):
+        BusquedaCrear(origen="Manga", destino="Centro", id_usuario=1, tipo_vehiculo="bicicleta")
+
+    spec = app.openapi()
+    assert "tipo_vehiculo" in spec["components"]["schemas"]["BusquedaCrear"]["properties"]
+    assert "eta_llegada" in spec["components"]["schemas"]["OfertaRespuesta"]["properties"]
+
+    ofertas_creadas = []
+    monkeypatch.setattr(
+        busqueda_service.usuario_repository,
+        "obtener_por_id",
+        lambda db, uid: SimpleNamespace(id_usuario=uid),
+    )
+    monkeypatch.setattr(
+        busqueda_service.busqueda_repository,
+        "crear_busqueda",
+        lambda db, *, origen, destino, id_usuario, estado, commit=False: SimpleNamespace(
+            id_busqueda=77, ofertas=ofertas_creadas
+        ),
+    )
+    monkeypatch.setattr(
+        busqueda_service.busqueda_repository,
+        "listar_plataformas_activas",
+        lambda db: [
+            SimpleNamespace(id_plataforma=1, nombre="Uber"),
+            SimpleNamespace(id_plataforma=2, nombre="DiDi"),
+            SimpleNamespace(id_plataforma=3, nombre="inDrive"),
+        ],
+    )
+    monkeypatch.setattr(
+        busqueda_service.busqueda_repository,
+        "listar_conductores",
+        lambda db: [
+            SimpleNamespace(id_conductor=1, nombre="C1", calificacion=Decimal("4.9")),
+            SimpleNamespace(id_conductor=2, nombre="C2", calificacion=Decimal("4.8")),
+            SimpleNamespace(id_conductor=3, nombre="C3", calificacion=Decimal("4.7")),
+        ],
+    )
+    monkeypatch.setattr(
+        busqueda_service.busqueda_repository,
+        "listar_vehiculos",
+        lambda db, tipo_vehiculo=None: (
+            [SimpleNamespace(id_vehiculo=10, tipo="Moto")]
+            if tipo_vehiculo == TipoVehiculo.MOTO
+            else [SimpleNamespace(id_vehiculo=20, tipo="Economico")]
+        ),
+    )
+    monkeypatch.setattr(
+        busqueda_service,
+        "obtener_distancia_trayecto_cartagena",
+        lambda *a, **kw: Decimal("1.50"),
+    )
+
+    plat_map = {
+        1: SimpleNamespace(id_plataforma=1, nombre="Uber"),
+        2: SimpleNamespace(id_plataforma=2, nombre="DiDi"),
+        3: SimpleNamespace(id_plataforma=3, nombre="inDrive"),
+    }
+    cond_map = {
+        1: SimpleNamespace(id_conductor=1, nombre="C1", calificacion=Decimal("4.9")),
+        2: SimpleNamespace(id_conductor=2, nombre="C2", calificacion=Decimal("4.8")),
+        3: SimpleNamespace(id_conductor=3, nombre="C3", calificacion=Decimal("4.7")),
+    }
+
+    def fake_crear_oferta(
+        db,
+        id_busqueda,
+        id_plataforma,
+        id_conductor,
+        id_vehiculo,
+        precio_estimado,
+        tiempo_estimado,
+        distancia,
+        estado,
+        commit=False,
+    ):
+        of = SimpleNamespace(
+            id_oferta=len(ofertas_creadas) + 1,
+            id_busqueda=id_busqueda,
+            id_plataforma=id_plataforma,
+            id_conductor=id_conductor,
+            id_vehiculo=id_vehiculo,
+            precio_estimado=precio_estimado,
+            tiempo_estimado=tiempo_estimado,
+            distancia=distancia,
+            estado=estado.value if hasattr(estado, "value") else estado,
+            plataforma=plat_map[id_plataforma],
+            conductor=cond_map[id_conductor],
+            vehiculo=SimpleNamespace(id_vehiculo=id_vehiculo, tipo="Moto"),
+        )
+        ofertas_creadas.append(of)
+        return of
+
+    monkeypatch.setattr(busqueda_service.busqueda_repository, "crear_oferta", fake_crear_oferta)
+    monkeypatch.setattr(
+        busqueda_service.busqueda_repository,
+        "actualizar_estado_busqueda",
+        lambda db, b, est, commit=False: b,
+    )
+    monkeypatch.setattr(
+        busqueda_service.busqueda_repository,
+        "confirmar_transaccion",
+        lambda db, *objs: None,
+    )
+
+    res_moto = busqueda_service.ejecutar_busqueda_unificada(None, b_moto)
+    assert len(res_moto.ofertas) == 3
+    for of in res_moto.ofertas:
+        assert of.id_vehiculo == 10
+        assert Decimal("2500") <= of.precio_estimado < Decimal("5500")
+        assert 3 <= of.eta_llegada <= 7
+    # Con precios similares y 1.5 km, DiDi tiene mejor balance precio/ETA
+    assert res_moto.ofertas[0].plataforma.nombre == "DiDi"
+
+    # Ahora CARRO sobre la misma ruta corta: piso mínimo 5500
+    ofertas_creadas.clear()
+    res_carro = busqueda_service.ejecutar_busqueda_unificada(None, b_default)
+    assert len(res_carro.ofertas) == 3
+    for of in res_carro.ofertas:
+        assert of.id_vehiculo == 20
+        assert of.precio_estimado >= Decimal("5500")
+        assert 3 <= of.eta_llegada <= 7
