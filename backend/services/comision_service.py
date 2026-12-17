@@ -37,6 +37,12 @@ def crear_nueva_configuracion(
     Caso de Uso Administrador: Registra una nueva regla de comisión.
     Si la nueva regla entra como 'ACTIVA', desactiva las anteriores automáticamente.
     """
+    if datos.id_administrador is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Debe especificarse el administrador responsable.",
+        )
+
     admin = usuario_repository.obtener_por_id(db, datos.id_administrador)
     if not admin:
         raise HTTPException(

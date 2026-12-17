@@ -3,8 +3,9 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from backend.database.conexion import get_db
+from backend.models.usuario import Usuario
 from backend.schemas.busqueda import BusquedaCrear, BusquedaRespuesta
-from backend.services import busqueda_service, lugar_ia_service
+from backend.services import auth_security, busqueda_service, lugar_ia_service
 
 router = APIRouter(prefix="/busquedas", tags=["Búsqueda Unificada y Barrios"])
 
@@ -53,13 +54,16 @@ def resolver_lugar_cartagena(
     summary="Realizar búsqueda unificada de transporte (DSS04P)",
 )
 def realizar_busqueda_unificada(
-    datos: BusquedaCrear, db: Session = Depends(get_db)
+    datos: BusquedaCrear,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(auth_security.get_current_user),
 ):
     """
     Calcula la distancia real entre barrios de Cartagena usando coordenadas oficiales,
-    consulta las plataformas activas (Uber, DiDi, inDrive) y ordena las ofertas por recomendación.
+    asociando la búsqueda al usuario autenticado por JWT.
     """
-    return busqueda_service.ejecutar_busqueda_unificada(db, datos)
+    datos_seguros = datos.model_copy(update={"id_usuario": current_user.id_usuario})
+    return busqueda_service.ejecutar_busqueda_unificada(db, datos_seguros)
 
 
 @router.get(
@@ -68,6 +72,12 @@ def realizar_busqueda_unificada(
     status_code=status.HTTP_200_OK,
     summary="Consultar los resultados de una búsqueda por ID",
 )
-def obtener_busqueda(id_busqueda: int, db: Session = Depends(get_db)):
-    """Recupera una búsqueda registrada junto con todas sus ofertas asociadas."""
-    return busqueda_service.obtener_busqueda_por_id(db, id_busqueda)
+def obtener_busqueda(
+    id_busqueda: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(auth_security.get_current_user),
+):
+    """Recupera una búsqueda registrada verificando que pertenezca al usuario o a un Administrador."""
+    busqueda = busqueda_service.obtener_busqueda_por_id(db, id_busqueda)
+    auth_security.verificar_propietario_o_admin(current_user, busqueda.id_usuario)
+    return busqueda

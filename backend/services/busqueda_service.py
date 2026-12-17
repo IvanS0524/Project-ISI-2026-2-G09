@@ -360,6 +360,12 @@ def ejecutar_busqueda_unificada(db: Session, datos: BusquedaCrear) -> Busqueda:
             detail="El barrio o punto de origen y el destino no pueden ser iguales.",
         )
 
+    if datos.id_usuario is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Debe especificarse el usuario solicitante.",
+        )
+
     usuario = usuario_repository.obtener_por_id(db, datos.id_usuario)
     if not usuario:
         raise HTTPException(

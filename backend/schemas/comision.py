@@ -19,7 +19,7 @@ class ConfiguracionComisionCrear(BaseModel):
     )
     fecha_fin: Optional[datetime] = Field(None)
     estado: EstadoConfiguracion = Field(default=EstadoConfiguracion.ACTIVA)
-    id_administrador: int = Field(..., gt=0, examples=[5])
+    id_administrador: Optional[int] = Field(default=None, gt=0, examples=[5])
 
 
 class ConfiguracionComisionRespuesta(BaseModel):

@@ -47,12 +47,9 @@ class UsuarioBase(BaseModel):
 
 
 class UsuarioCrear(UsuarioBase):
-    """Esquema de entrada para registrar un nuevo usuario (DSS01P)."""
+    """Esquema de entrada para registrar un nuevo usuario pasajero (DSS01P)."""
 
     contrasena: str = Field(..., min_length=6, max_length=255)
-    id_rol: int = Field(
-        default=int(RolId.PASAJERO), description="1 = PASAJERO, 2 = ADMINISTRADOR"
-    )
 
 
 class UsuarioLogin(BaseModel):
@@ -125,3 +122,10 @@ class UsuarioRespuesta(UsuarioBase):
     rol: Optional[RolRespuesta] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class AuthRespuesta(UsuarioRespuesta):
+    """Esquema de salida autenticado que preserva los campos del usuario e incluye JWT."""
+
+    access_token: str
+    token_type: str = "bearer"

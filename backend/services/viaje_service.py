@@ -53,7 +53,28 @@ def _normalizar_utc_naive(dt: Optional[datetime]) -> Optional[datetime]:
     return dt
 
 
-def solicitar_viaje(db: Session, datos: ViajeCrear) -> Viaje:
+def _verificar_propiedad_viaje(
+    viaje: Viaje, id_usuario_solicitante: Optional[int], es_admin: bool
+) -> None:
+    """Valida que un pasajero solo consulte o modifique sus propios viajes."""
+    if id_usuario_solicitante is None or es_admin:
+        return
+    oferta = getattr(viaje, "oferta", None)
+    busqueda = getattr(oferta, "busqueda", None) if oferta is not None else None
+    id_dueno = getattr(busqueda, "id_usuario", None) if busqueda is not None else None
+    if id_dueno is None or int(id_dueno) != int(id_usuario_solicitante):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tienes permiso para acceder o modificar viajes de otro usuario.",
+        )
+
+
+def solicitar_viaje(
+    db: Session,
+    datos: ViajeCrear,
+    id_usuario_solicitante: Optional[int] = None,
+    es_admin: bool = False,
+) -> Viaje:
     """
     Caso de Uso DSS05P: Selecciona una oferta de transporte y registra el viaje
     en estado 'SOLICITADO' dentro de una transacción atómica.
@@ -64,6 +85,15 @@ def solicitar_viaje(db: Session, datos: ViajeCrear) -> Viaje:
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"La oferta con id {datos.id_oferta} no existe.",
         )
+
+    if id_usuario_solicitante is not None and not es_admin:
+        busqueda = getattr(oferta, "busqueda", None)
+        id_dueno = getattr(busqueda, "id_usuario", None) if busqueda is not None else None
+        if id_dueno is None or int(id_dueno) != int(id_usuario_solicitante):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No puedes solicitar un viaje sobre una oferta de otro usuario.",
+            )
 
     if oferta.estado in (EstadoOferta.NO_DISPONIBLE, EstadoOferta.EXPIRADA):
         estado_oferta = (
@@ -103,14 +133,20 @@ def solicitar_viaje(db: Session, datos: ViajeCrear) -> Viaje:
         raise
 
 
-def obtener_viaje(db: Session, id_viaje: int) -> Viaje:
-    """Obtiene el detalle de un viaje por su ID."""
+def obtener_viaje(
+    db: Session,
+    id_viaje: int,
+    id_usuario_solicitante: Optional[int] = None,
+    es_admin: bool = False,
+) -> Viaje:
+    """Obtiene el detalle de un viaje por su ID verificando propiedad cuando aplica."""
     viaje = viaje_repository.obtener_viaje_por_id(db, id_viaje)
     if not viaje:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"El viaje con id {id_viaje} no existe.",
         )
+    _verificar_propiedad_viaje(viaje, id_usuario_solicitante, es_admin)
     return viaje
 
 
@@ -165,7 +201,11 @@ def listar_viajes_sistema(
 
 
 def actualizar_estado_viaje(
-    db: Session, id_viaje: int, datos: ViajeActualizarEstado
+    db: Session,
+    id_viaje: int,
+    datos: ViajeActualizarEstado,
+    id_usuario_solicitante: Optional[int] = None,
+    es_admin: bool = False,
 ) -> Viaje:
     """
     Actualiza el estado de un viaje (SOLICITADO -> ACEPTADO -> EN_CURSO -> COMPLETADO / CANCELADO).
@@ -173,6 +213,7 @@ def actualizar_estado_viaje(
     de forma atómica cuando pasa a COMPLETADO.
     """
     viaje = obtener_viaje(db, id_viaje)
+    _verificar_propiedad_viaje(viaje, id_usuario_solicitante, es_admin)
 
     estado_actual = (
         viaje.estado.value
