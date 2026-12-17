@@ -12,7 +12,7 @@ class ConfiguracionComisionCrear(BaseModel):
     """Esquema de entrada para que un administrador cree una regla de comisión."""
 
     porcentaje: Decimal = Field(
-        ..., ge=0, le=100, examples=[Decimal("5.50")]
+        ..., ge=0, le=100, max_digits=5, decimal_places=2, examples=[Decimal("5.50")]
     )
     fecha_inicio: datetime = Field(
         ..., examples=["2026-10-01T00:00:00"]
@@ -53,7 +53,11 @@ class ComisionRespuesta(BaseModel):
     @property
     def monto_calculado(self) -> Decimal:
         """Calcula el valor monetario de la comisión al serializar la respuesta."""
-        if self.viaje is None or self.viaje.precio_final is None:
+        if (
+            self.estado == EstadoComision.ANULADA
+            or self.viaje is None
+            or self.viaje.precio_final is None
+        ):
             return Decimal("0.00")
         return round(
             (self.viaje.precio_final * self.porcentaje_aplicado) / Decimal("100"),

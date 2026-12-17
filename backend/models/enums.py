@@ -1,6 +1,6 @@
 """Enumeraciones formales del dominio alineadas con database/schema.sql."""
 
-from enum import Enum
+from enum import Enum, IntEnum
 
 
 class EstadoUsuario(str, Enum):
@@ -48,6 +48,22 @@ class EstadoComision(str, Enum):
     ANULADA = "ANULADA"
 
 
+class RolId(IntEnum):
+    PASAJERO = 1
+    ADMINISTRADOR = 2
+
+
+class PlataformaSoportada(str, Enum):
+    UBER = "uber"
+    DIDI = "didi"
+    INDRIVE = "indrive"
+
+
+PLATAFORMAS_SOPORTADAS: tuple[str, ...] = tuple(
+    plataforma.value for plataforma in PlataformaSoportada
+)
+
+
 __all__ = [
     "EstadoUsuario",
     "EstadoPlataforma",
@@ -56,4 +72,7 @@ __all__ = [
     "EstadoViaje",
     "EstadoConfiguracion",
     "EstadoComision",
+    "RolId",
+    "PlataformaSoportada",
+    "PLATAFORMAS_SOPORTADAS",
 ]

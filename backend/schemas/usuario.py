@@ -1,9 +1,20 @@
 from datetime import date, datetime
+import re
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from backend.models.enums import EstadoUsuario
+from backend.models.enums import EstadoUsuario, RolId
+
+_EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _validar_correo(valor: str) -> str:
+    """Valida formato básico de correo electrónico y normaliza espacios."""
+    limpio = str(valor).strip()
+    if not _EMAIL_REGEX.match(limpio):
+        raise ValueError("El formato del correo electrónico no es válido.")
+    return limpio
 
 
 class RolRespuesta(BaseModel):
@@ -29,13 +40,18 @@ class UsuarioBase(BaseModel):
     )
     fecha_nacimiento: Optional[date] = Field(None, examples=["2003-05-14"])
 
+    @field_validator("correo")
+    @classmethod
+    def validar_correo(cls, v: str) -> str:
+        return _validar_correo(v)
+
 
 class UsuarioCrear(UsuarioBase):
     """Esquema de entrada para registrar un nuevo usuario (DSS01P)."""
 
     contrasena: str = Field(..., min_length=6, max_length=255)
     id_rol: int = Field(
-        default=1, description="1 = PASAJERO, 2 = ADMINISTRADOR"
+        default=int(RolId.PASAJERO), description="1 = PASAJERO, 2 = ADMINISTRADOR"
     )
 
 
@@ -46,6 +62,11 @@ class UsuarioLogin(BaseModel):
         ..., examples=["carlos.mendoza@unicartagena.edu.co"]
     )
     contrasena: str = Field(..., examples=["Pasajero123*"])
+
+    @field_validator("correo")
+    @classmethod
+    def validar_correo(cls, v: str) -> str:
+        return _validar_correo(v)
 
 
 class UsuarioActualizar(BaseModel):
@@ -75,6 +96,11 @@ class RecuperacionSolicitar(BaseModel):
 
     correo: str = Field(..., min_length=5, max_length=150)
 
+    @field_validator("correo")
+    @classmethod
+    def validar_correo(cls, v: str) -> str:
+        return _validar_correo(v)
+
 
 class RecuperacionConfirmar(BaseModel):
     """Esquema de entrada para confirmar el código de recuperación y actualizar la contraseña."""
@@ -82,6 +108,11 @@ class RecuperacionConfirmar(BaseModel):
     correo: str = Field(..., min_length=5, max_length=150)
     codigo: str = Field(..., min_length=6, max_length=6)
     nueva_contrasena: str = Field(..., min_length=6, max_length=100)
+
+    @field_validator("correo")
+    @classmethod
+    def validar_correo(cls, v: str) -> str:
+        return _validar_correo(v)
 
 
 class UsuarioRespuesta(UsuarioBase):
