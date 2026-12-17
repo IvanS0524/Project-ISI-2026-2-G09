@@ -4,7 +4,7 @@
   /* =========================================================================
      URL oficial de descarga del APK (editar aquí si cambia la versión o ruta)
      ========================================================================= */
-  var APK_DOWNLOAD_URL = 'https://github.com/ISI-CORP/ISI-2026-2-G09/releases/latest/download/app-debug.apk';
+  var APK_DOWNLOAD_URL = 'https://github.com/IvanS0524/Project-ISI-2026-2-G09/releases/latest/download/UniX-Driver.apk';
   var reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   /* Año actual en el footer */
@@ -32,32 +32,72 @@
   if (copyBtn && copyLabel) {
     var copyTimer = null;
     copyBtn.addEventListener('click', function () {
-      var confirmCopy = function () {
-        copyLabel.textContent = 'Enlace copiado';
-        copyBtn.classList.add('is-copied');
+      var setCopyFeedback = function (labelText, copied) {
+        copyLabel.textContent = labelText;
+        copyBtn.classList.toggle('is-copied', Boolean(copied));
         if (copyTimer) clearTimeout(copyTimer);
         copyTimer = setTimeout(function () {
           copyLabel.textContent = 'Copiar enlace';
           copyBtn.classList.remove('is-copied');
         }, 2200);
       };
+      var confirmCopy = function () {
+        setCopyFeedback('Enlace copiado', true);
+      };
+      var showCopyError = function () {
+        setCopyFeedback('No se pudo copiar', false);
+      };
+      var fallbackCopy = function (text) {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        var copied = false;
+        try {
+          copied = document.execCommand('copy');
+        } catch (_) {
+          copied = false;
+        }
+        document.body.removeChild(ta);
+        return copied;
+      };
 
       if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        navigator.clipboard.writeText(APK_DOWNLOAD_URL).then(confirmCopy).catch(confirmCopy);
-      } else {
+        navigator.clipboard.writeText(APK_DOWNLOAD_URL).then(confirmCopy).catch(function () {
+          if (fallbackCopy(APK_DOWNLOAD_URL)) confirmCopy();
+          else showCopyError();
+        });
+      } else if (fallbackCopy(APK_DOWNLOAD_URL)) {
         confirmCopy();
+      } else {
+        showCopyError();
       }
     });
   }
 
-  /* Encabezado flotante con transición al desplazarse */
+  /* Encabezado flotante con transición al desplazarse (rAF + estado memorizado) */
   var header = document.getElementById('siteHeader');
   if (header) {
-    var onScrollHeader = function () {
-      header.classList.toggle('is-scrolled', window.scrollY > 12);
+    var headerTicking = false;
+    var lastScrolled = null;
+    var updateHeader = function () {
+      headerTicking = false;
+      var nextScrolled = window.scrollY > 12;
+      if (nextScrolled !== lastScrolled) {
+        lastScrolled = nextScrolled;
+        header.classList.toggle('is-scrolled', nextScrolled);
+      }
     };
-    onScrollHeader();
-    window.addEventListener('scroll', onScrollHeader, { passive: true });
+    updateHeader();
+    window.addEventListener('scroll', function () {
+      if (headerTicking) return;
+      headerTicking = true;
+      requestAnimationFrame(updateHeader);
+    }, { passive: true });
   }
 
   /* Menú móvil accesible */
@@ -119,26 +159,6 @@
 
   bindSectionSpy('.nav__links .nav-link');
   bindSectionSpy('.faq-toc a');
-
-  /* Scroll suave compensando la altura y margen de la navbar flotante */
-  var headerOffset = function () {
-    var h = getComputedStyle(document.documentElement).getPropertyValue('--nav-h').trim();
-    var n = parseFloat(h);
-    return (isNaN(n) ? 64 : n) + 18;
-  };
-
-  document.addEventListener('click', function (e) {
-    var a = e.target.closest('a[href^="#"]');
-    if (!a) return;
-    var id = a.getAttribute('href');
-    if (!id || id === '#') return;
-    var target = document.querySelector(id);
-    if (!target) return;
-    e.preventDefault();
-    var top = target.getBoundingClientRect().top + window.pageYOffset - headerOffset();
-    window.scrollTo({ top: top < 0 ? 0 : top, behavior: reduceMotion ? 'auto' : 'smooth' });
-    if (history.replaceState) history.replaceState(null, '', id);
-  });
 
   /* Exhibidor interactivo de pantallas (#la-app) */
   var showcaseTabs = Array.prototype.slice.call(document.querySelectorAll('.showcase-tab'));
@@ -275,19 +295,10 @@
     });
   }
 
-  /* Scroll reveal suave con garantía de visibilidad para elementos superados */
+  /* Scroll reveal puro con IntersectionObserver (sin listeners de scroll) */
   var reveals = Array.prototype.slice.call(document.querySelectorAll('.reveal'));
   if (!reduceMotion && 'IntersectionObserver' in window && reveals.length) {
     document.documentElement.classList.add('js-reveal-ready');
-
-    var sweepVisible = function () {
-      var vh = window.innerHeight || 800;
-      reveals.forEach(function (el) {
-        if (el.classList.contains('is-in')) return;
-        var r = el.getBoundingClientRect();
-        if (r.top <= vh * 0.96) el.classList.add('is-in');
-      });
-    };
 
     var revealIo = new IntersectionObserver(function (entries, observer) {
       entries.forEach(function (en) {
@@ -295,39 +306,9 @@
         en.target.classList.add('is-in');
         observer.unobserve(en.target);
       });
-    }, { rootMargin: '0px 0px -4% 0px', threshold: 0.04 });
+    }, { rootMargin: '0px 0px 40px 0px', threshold: 0.01 });
 
     reveals.forEach(function (el) { revealIo.observe(el); });
-    sweepVisible();
-    window.addEventListener('scroll', sweepVisible, { passive: true });
-  }
-
-  /* Parallax discreto únicamente en capas decorativas de escritorio */
-  var parallaxEls = Array.prototype.slice.call(document.querySelectorAll('[data-parallax]'));
-  if (!reduceMotion && parallaxEls.length) {
-    var parallaxPending = false;
-    var updateParallax = function () {
-      parallaxPending = false;
-      if (!mqDesktop.matches) {
-        parallaxEls.forEach(function (el) { el.style.setProperty('--py', '0px'); });
-        return;
-      }
-      var vh = window.innerHeight || 800;
-      parallaxEls.forEach(function (el) {
-        var factor = parseFloat(el.getAttribute('data-parallax')) || 0;
-        var rect = el.getBoundingClientRect();
-        var centerOffset = (rect.top + rect.height * 0.5) - vh * 0.5;
-        var py = Math.max(-18, Math.min(18, -centerOffset * factor * 0.14));
-        el.style.setProperty('--py', py.toFixed(1) + 'px');
-      });
-    };
-
-    updateParallax();
-    window.addEventListener('scroll', function () {
-      if (parallaxPending) return;
-      parallaxPending = true;
-      requestAnimationFrame(updateParallax);
-    }, { passive: true });
   }
 
   /* Modal legal (Términos y Privacidad) */
@@ -336,9 +317,9 @@
       titulo: 'Términos y condiciones',
       html: '<p>Al utilizar la aplicación móvil <strong>UniX Driver</strong> aceptas las siguientes condiciones de uso en Cartagena de Indias:</p>' +
         '<h4>1. Naturaleza del servicio</h4>' +
-        '<p>UniX Driver es una aplicación independiente para comparar alternativas referenciales de traslado sobre Uber, DiDi e inDrive, sin vínculo comercial oficial con dichas marcas.</p>' +
+        '<p>UniX Driver es una aplicación independiente para comparar alternativas estimadas de traslado sobre Uber, DiDi e inDrive, sin vínculo comercial oficial con dichas marcas.</p>' +
         '<h4>2. Rutas y tarifas estimadas</h4>' +
-        '<p>Las distancias, duraciones y valores mostrados se calculan por enrutamiento vial antes de confirmar tu viaje y tienen carácter referencial.</p>' +
+        '<p>Las distancias, duraciones y valores mostrados se calculan por enrutamiento vial en tiempo real antes de confirmar tu viaje.</p>' +
         '<h4>3. Uso responsable</h4>' +
         '<p>Las solicitudes confirmadas deben atenderse en el punto de recogida seleccionado dentro del tiempo de espera establecido.</p>'
     },
