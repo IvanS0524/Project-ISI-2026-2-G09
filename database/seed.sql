@@ -86,14 +86,14 @@ INSERT INTO oferta (
 -- 3 Ofertas para la Búsqueda 1 (Piedra de Bolívar -> Centro Histórico, ~6.8 km)
 (16500.00, 22, 6.80, '2026-10-20 08:15:02', 'DISPONIBLE', 1, 1, 1, 1), -- Uber
 (14800.00, 25, 6.80, '2026-10-20 08:15:03', 'DISPONIBLE', 1, 2, 2, 2), -- DiDi (Más económica)
-(15500.00, 19, 6.80, '2026-10-20 08:15:03', 'DISPONIBLE', 1, 3, 3, 3), -- inDrive (Más rápida y mejor conductor)
+(15500.00, 19, 6.80, '2026-10-20 08:15:03', 'SELECCIONADA', 1, 3, 3, 3), -- inDrive (Más rápida y mejor conductor)
 
 -- 2 Ofertas para la Búsqueda 2 (Mallplaza -> Aeropuerto, ~4.2 km)
-(12900.00, 14, 4.20, '2026-10-21 14:30:02', 'DISPONIBLE', 2, 1, 4, 4), -- Uber
+(12900.00, 14, 4.20, '2026-10-21 14:30:02', 'SELECCIONADA', 2, 1, 4, 4), -- Uber
 (11500.00, 16, 4.20, '2026-10-21 14:30:03', 'EXPIRADA',   2, 2, 5, 5), -- DiDi
 
 -- 2 Ofertas para la Búsqueda 3 (Bocagrande -> Terminal de Transportes, ~14.5 km)
-(28000.00, 38, 14.50, '2026-10-22 18:00:02', 'DISPONIBLE',    3, 3, 3, 3), -- inDrive
+(28000.00, 38, 14.50, '2026-10-22 18:00:02', 'SELECCIONADA',    3, 3, 3, 3), -- inDrive
 (31200.00, 35, 14.50, '2026-10-22 18:00:03', 'NO_DISPONIBLE', 3, 1, 1, 1); -- Uber
 
 -- -----------------------------------------------------------------------------
