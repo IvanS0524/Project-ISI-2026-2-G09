@@ -2,7 +2,7 @@ from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from backend.models.busqueda import (
     Busqueda,
@@ -12,13 +12,19 @@ from backend.models.busqueda import (
     Vehiculo,
 )
 from backend.models.enums import (
+    PLATAFORMAS_SOPORTADAS,
     EstadoBusqueda,
     EstadoOferta,
     EstadoPlataforma,
 )
-from backend.schemas.busqueda import BusquedaCrear
 
-PLATAFORMAS_SOPORTADAS = ("uber", "didi", "indrive")
+
+def _opciones_busqueda():
+    return (
+        selectinload(Busqueda.ofertas).joinedload(Oferta.plataforma),
+        selectinload(Busqueda.ofertas).joinedload(Oferta.conductor),
+        selectinload(Busqueda.ofertas).joinedload(Oferta.vehiculo),
+    )
 
 
 def listar_plataformas_activas(db: Session) -> list[Plataforma]:
@@ -46,32 +52,45 @@ def listar_vehiculos(db: Session) -> list[Vehiculo]:
 
 def crear_busqueda(
     db: Session,
-    datos: BusquedaCrear,
+    *,
+    origen: str,
+    destino: str,
+    id_usuario: int,
     estado: EstadoBusqueda | str = EstadoBusqueda.PROCESANDO.value,
+    commit: bool = True,
 ) -> Busqueda:
     """Registra una nueva solicitud de búsqueda unificada en PostgreSQL (DSS04P)."""
     estado_valor = estado.value if isinstance(estado, EstadoBusqueda) else estado
     nueva_busqueda = Busqueda(
-        origen=datos.origen,
-        destino=datos.destino,
-        id_usuario=datos.id_usuario,
+        origen=origen,
+        destino=destino,
+        id_usuario=id_usuario,
         estado=estado_valor,
     )
     db.add(nueva_busqueda)
-    db.commit()
-    db.refresh(nueva_busqueda)
+    if commit:
+        db.commit()
+        db.refresh(nueva_busqueda)
+    else:
+        db.flush()
     return nueva_busqueda
 
 
 def actualizar_estado_busqueda(
-    db: Session, busqueda_db: Busqueda, nuevo_estado: EstadoBusqueda | str
+    db: Session,
+    busqueda_db: Busqueda,
+    nuevo_estado: EstadoBusqueda | str,
+    commit: bool = True,
 ) -> Busqueda:
     """Actualiza el estado de una búsqueda (ej. a 'COMPLETADA' o 'SIN_RESULTADOS')."""
     busqueda_db.estado = (
         nuevo_estado.value if isinstance(nuevo_estado, EstadoBusqueda) else nuevo_estado
     )
-    db.commit()
-    db.refresh(busqueda_db)
+    if commit:
+        db.commit()
+        db.refresh(busqueda_db)
+    else:
+        db.flush()
     return busqueda_db
 
 
@@ -85,6 +104,7 @@ def crear_oferta(
     tiempo_estimado: int,
     distancia: Decimal,
     estado: EstadoOferta | str = EstadoOferta.DISPONIBLE.value,
+    commit: bool = True,
 ) -> Oferta:
     """Inserta una oferta de transporte asociada a una búsqueda en la tabla 'oferta'."""
     estado_valor = estado.value if isinstance(estado, EstadoOferta) else estado
@@ -99,34 +119,71 @@ def crear_oferta(
         estado=estado_valor,
     )
     db.add(nueva_oferta)
-    db.commit()
-    db.refresh(nueva_oferta)
+    if commit:
+        db.commit()
+        db.refresh(nueva_oferta)
+    else:
+        db.flush()
     return nueva_oferta
 
 
 def obtener_busqueda_por_id(
     db: Session, id_busqueda: int
 ) -> Optional[Busqueda]:
-    """Busca una solicitud de búsqueda por su ID (incluye sus ofertas por relación)."""
+    """Busca una solicitud de búsqueda por su ID cargando sus ofertas y relaciones."""
     return (
         db.query(Busqueda)
+        .options(*_opciones_busqueda())
         .filter(Busqueda.id_busqueda == id_busqueda)
         .first()
     )
 
 
 def obtener_oferta_por_id(db: Session, id_oferta: int) -> Optional[Oferta]:
-    """Busca una oferta específica por su identificador único."""
-    return db.query(Oferta).filter(Oferta.id_oferta == id_oferta).first()
+    """Busca una oferta específica por su identificador único cargando sus relaciones."""
+    return (
+        db.query(Oferta)
+        .options(
+            joinedload(Oferta.plataforma),
+            joinedload(Oferta.conductor),
+            joinedload(Oferta.vehiculo),
+            joinedload(Oferta.busqueda),
+        )
+        .filter(Oferta.id_oferta == id_oferta)
+        .first()
+    )
 
 
 def actualizar_estado_oferta(
-    db: Session, oferta_db: Oferta, nuevo_estado: EstadoOferta | str
+    db: Session,
+    oferta_db: Oferta,
+    nuevo_estado: EstadoOferta | str,
+    commit: bool = True,
 ) -> Oferta:
     """Actualiza el estado de una oferta (ej. 'SELECCIONADA', 'EXPIRADA')."""
     oferta_db.estado = (
         nuevo_estado.value if isinstance(nuevo_estado, EstadoOferta) else nuevo_estado
     )
-    db.commit()
-    db.refresh(oferta_db)
+    if commit:
+        db.commit()
+        db.refresh(oferta_db)
+    else:
+        db.flush()
     return oferta_db
+
+
+def confirmar_transaccion(db: Session, *objetos: object) -> None:
+    """Confirma la transacción actual y refresca los objetos indicados."""
+    if db is None:
+        return
+    db.commit()
+    for obj in objetos:
+        if obj is not None:
+            db.refresh(obj)
+
+
+def revertir_transaccion(db: Session) -> None:
+    """Revierte la transacción actual ante un error en operaciones compuestas."""
+    if db is None:
+        return
+    db.rollback()
