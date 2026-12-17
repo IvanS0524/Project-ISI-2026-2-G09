@@ -136,9 +136,22 @@ const ADMIN = (() => {
     return (typeof COMISION_PCT === 'number' ? COMISION_PCT * 100 : 10);
   }
 
+  function obtenerIdAdminActivo() {
+    try {
+      const ses = (typeof AUTH !== 'undefined' && typeof AUTH.sesionActual === 'function')
+        ? AUTH.sesionActual()
+        : ((typeof AUTH !== 'undefined' && AUTH.sesion) ? AUTH.sesion() : null);
+      if (!ses || ses.invitado || ses.id_usuario == null) return null;
+      const id = Number(ses.id_usuario);
+      return (Number.isFinite(id) && id > 0) ? id : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   function calcularIngresosComisionTotal() {
     if (Array.isArray(state.comisiones) && state.comisiones.length > 0) {
-      const suma = state.comisiones.reduce((acc, c) => {
+      return state.comisiones.reduce((acc, c) => {
         if (String(c.estado || '').toUpperCase() === 'ANULADA') return acc;
         if (c.monto_calculado != null && isFinite(Number(c.monto_calculado))) {
           return acc + Number(c.monto_calculado);
@@ -147,7 +160,6 @@ const ADMIN = (() => {
         const pct = Number(c.porcentaje_aplicado) || obtenerPctVigenteNum();
         return acc + (precio * pct) / 100;
       }, 0);
-      if (suma > 0) return suma;
     }
     const pctActual = obtenerPctVigenteNum();
     return state.viajes
@@ -225,7 +237,8 @@ const ADMIN = (() => {
     const filtrados = state.usuarios.filter(u => {
       const est = String(u.estado || 'ACTIVO').toUpperCase();
       if (state.filtroUsuarios === 'ACTIVO' && est !== 'ACTIVO') return false;
-      if (state.filtroUsuarios === 'INACTIVO' && est === 'ACTIVO') return false;
+      if (state.filtroUsuarios === 'INACTIVO' && est !== 'INACTIVO') return false;
+      if (state.filtroUsuarios === 'SUSPENDIDO' && est !== 'SUSPENDIDO') return false;
       if (state.busquedaUsuarios) {
         const nom = String(u.nombre || '').toLowerCase();
         const cor = String(u.correo || '').toLowerCase();
@@ -498,8 +511,11 @@ const ADMIN = (() => {
       return;
     }
 
-    const ses = (typeof AUTH !== 'undefined' && AUTH.sesion) ? AUTH.sesion() : null;
-    const idAdmin = (ses && ses.id_usuario) ? Number(ses.id_usuario) : 5;
+    const idAdmin = obtenerIdAdminActivo();
+    if (!idAdmin) {
+      setAviso('adminComisionNotice', 'Sesión de administrador no válida. Inicia sesión nuevamente.', 'error');
+      return;
+    }
 
     if (btn) {
       btn.disabled = true;
@@ -577,7 +593,15 @@ const ADMIN = (() => {
         const cant = viajesPlat.length;
         const participacion = completados.length ? Math.round((cant / totalComp) * 100) : 0;
         const facturado = viajesPlat.reduce((a, v) => a + precioViaje(v), 0);
-        const comisionPlat = Math.round((facturado * pctVigente) / 100);
+        const tieneComisiones = Array.isArray(state.comisiones) && state.comisiones.length > 0;
+        const comisionPlat = tieneComisiones
+          ? state.comisiones
+              .filter(c =>
+                String(c.estado || '').toUpperCase() !== 'ANULADA' &&
+                plataformaComision(c).toLowerCase() === nombrePlat.toLowerCase()
+              )
+              .reduce((a, c) => a + montoComisionNum(c, pctVigente), 0)
+          : Math.round((facturado * pctVigente) / 100);
         const logo = logoPlataforma(nombrePlat);
 
         return `<div class="admin-plat-report-item">
@@ -761,7 +785,11 @@ const ADMIN = (() => {
     if (overlay) overlay.classList.remove('hidden');
 
     const ses = (typeof AUTH !== 'undefined' && AUTH.sesion) ? AUTH.sesion() : null;
-    const idAdmin = (ses && ses.id_usuario) ? Number(ses.id_usuario) : 5;
+    const idAdmin = obtenerIdAdminActivo();
+    if (!idAdmin) {
+      setAviso('adminPerfilNotice', 'Sesión de administrador no válida. Inicia sesión nuevamente.', 'error');
+      return;
+    }
 
     const badge = $('adminPerfilRolBadge');
     if (badge) badge.textContent = `Administrador UniX (ID #${idAdmin})`;
@@ -772,8 +800,9 @@ const ADMIN = (() => {
       const inpCor = $('adminPerfilCorreo');
       const inpTel = $('adminPerfilTelefono');
       const inpNac = $('adminPerfilNacimiento');
+      const correoVal = datos.correo != null ? datos.correo : datos.email;
       if (inpNom && datos.nombre != null) inpNom.value = String(datos.nombre);
-      if (inpCor && datos.email != null) inpCor.value = String(datos.email);
+      if (inpCor && correoVal != null) inpCor.value = String(correoVal);
       if (inpTel && datos.telefono != null) inpTel.value = String(datos.telefono);
       if (inpNac && datos.fecha_nacimiento != null) {
         inpNac.value = String(datos.fecha_nacimiento).slice(0, 10);
@@ -815,8 +844,11 @@ const ADMIN = (() => {
       return;
     }
 
-    const ses = (typeof AUTH !== 'undefined' && AUTH.sesion) ? AUTH.sesion() : null;
-    const idAdmin = (ses && ses.id_usuario) ? Number(ses.id_usuario) : 5;
+    const idAdmin = obtenerIdAdminActivo();
+    if (!idAdmin) {
+      setAviso('adminPerfilNotice', 'Sesión de administrador no válida. Inicia sesión nuevamente.', 'error');
+      return;
+    }
 
     if (btn) {
       btn.disabled = true;

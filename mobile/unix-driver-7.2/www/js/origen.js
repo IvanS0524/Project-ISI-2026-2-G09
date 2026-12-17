@@ -85,7 +85,7 @@ const ORIGEN_UI = (() => {
     }));
 
     const puedeResolver = typeof window !== 'undefined' && window.apiService && typeof window.apiService.resolverLugar === 'function';
-    const necesitaRemoto = puedeResolver && qTrim.length >= 4 && (resultados.length === 0 || (resultados.length < 2 && !hayCoincidenciaExactaOrigen(resultados, qTrim)));
+    const necesitaRemoto = puedeResolver && qTrim.length >= 3 && (resultados.length === 0 || (resultados.length < 2 && !hayCoincidenciaExactaOrigen(resultados, qTrim)));
 
     pintarLista(necesitaRemoto);
 
@@ -169,27 +169,53 @@ const ORIGEN_UI = (() => {
   const escO = s => String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-  /* ---------- Búsqueda de direcciones (Nominatim) ---------- */
+  /* ---------- Búsqueda de lugares y direcciones (/busquedas/resolver-lugar -> fallback Nominatim) ---------- */
   async function buscarDireccion() {
     cancelarBusquedaRemota();
     const inp = el('origenInput');
     const q = (inp ? inp.value : '').trim();
     if (q.length < 3) { setText('origenNoticeTxt', 'Escribe al menos 3 caracteres.'); return; }
     buscando = true;
-    setText('origenNoticeTxt', 'Buscando direcciones…');
+    setText('origenNoticeTxt', 'Buscando en Cartagena…');
     let lista = [];
-    try {
-      lista = await MAPA.geocodificar(q);
-    } catch (e) { lista = []; }
+    const puedeResolver = typeof window !== 'undefined' && window.apiService && typeof window.apiService.resolverLugar === 'function';
+    if (puedeResolver) {
+      try {
+        const remotos = await window.apiService.resolverLugar(q);
+        lista = (Array.isArray(remotos) ? remotos : [])
+          .filter(r => r && r.nombre && tieneCoordsOrigen(r))
+          .map(r => {
+            const barrioRef = String(r.barrio || r.nombre).trim();
+            const catRef = String(r.categoria || '').trim();
+            return {
+              tipo: r.fuente || 'cartagena',
+              id: null,
+              nombre: String(r.nombre).trim(),
+              barrio: barrioRef,
+              detalle: [barrioRef && barrioRef !== r.nombre ? barrioRef : null, catRef].filter(Boolean).join(' · ') || 'Cartagena',
+              lat: Number(r.lat),
+              lon: Number(r.lon)
+            };
+          });
+      } catch (_) {
+        lista = [];
+      }
+    }
+    if (!lista.length) {
+      try {
+        const geo = await MAPA.geocodificar(q);
+        lista = (Array.isArray(geo) ? geo : []).map(d => ({
+          tipo: 'direccion', id: null, nombre: d.nombre, detalle: d.detalle || 'Dirección', lat: d.lat, lon: d.lon
+        }));
+      } catch (_) { lista = []; }
+    }
     buscando = false;
     if (!lista.length) {
       setText('origenNoticeTxt', 'No se encontraron direcciones. Revisa la conexión o elige un lugar de la lista.');
       return;
     }
     setText('origenNoticeTxt', '');
-    resultados = lista.map(d => ({
-      tipo: 'direccion', id: null, nombre: d.nombre, detalle: d.detalle || 'Dirección', lat: d.lat, lon: d.lon
-    }));
+    resultados = lista;
     pintarLista();
   }
 

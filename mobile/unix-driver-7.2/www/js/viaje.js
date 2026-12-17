@@ -126,9 +126,9 @@ const VIAJE = (() => {
     if (e === 'viaje_iniciado') {
       extra = bloqueConductor(o, trip.vehiculo) +
         `<div class="vj-card"><div class="vj-row"><span>Estado</span><b>Recorrido en curso</b></div>
-         <div class="vj-note">${esc(trip.rutaMin ? trip.rutaMin + ' min por carretera' : 'En camino al destino')}</div></div>
-        <button class="btn btn-primary btn-block" onclick="UI.goToScreen(6)">Ver recorrido</button>
-        <button class="btn btn-danger btn-block btn-sm" style="margin-top:8px;" onclick="FLOW.abrirCancelacion()">Cancelar viaje</button>`;
+         <div class="vj-note">${esc(trip.rutaMin ? trip.rutaMin + ' min por carretera' : 'En camino al destino')}</div>
+         <div class="vj-note">El viaje en curso no se puede cancelar. Al terminar verás el resumen y el pago.</div></div>
+        <button class="btn btn-primary btn-block" onclick="UI.goToScreen(6)">Ver recorrido</button>`;
     }
 
     return `<div class="vj-head">
@@ -183,6 +183,9 @@ const VIAJE = (() => {
       FLOW[k] = function () {
         const r = f.apply(FLOW, arguments);
         sincronizar();
+        if (r && typeof r.then === 'function') {
+          r.then(sincronizar, sincronizar);
+        }
         return r;
       };
     });

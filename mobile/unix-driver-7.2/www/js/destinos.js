@@ -55,7 +55,6 @@ async function cargarDestinos() {
     return clean;
   });
   DEST.frecuentes = (doc.frecuentes || []).map(id => DEST.porId[id]).filter(Boolean);
-  if (doc.tarifas) TARIFAS = doc.tarifas;
   DEST.categorias = Array.from(new Set(DEST.lista.map(d => d.categoria)))
     .sort((a, b) => DEST.lista.filter(x => x.categoria === b).length - DEST.lista.filter(x => x.categoria === a).length);
   DEST.meta = doc.meta || {};
@@ -74,7 +73,7 @@ async function sincronizarBarriosDesdeAws() {
     if (!Array.isArray(barriosAws) || !barriosAws.length) return;
     let agregados = 0;
     barriosAws.forEach((b, idx) => {
-      const nombreOficial = b.nombre_oficial || b.nombre;
+      const nombreOficial = b.nombre || b.nombre_oficial;
       const lat = Number(b.coordenada_y != null ? b.coordenada_y : b.lat);
       const lon = Number(b.coordenada_x != null ? b.coordenada_x : b.lon);
       if (!nombreOficial || !Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) return;
@@ -88,7 +87,7 @@ async function sincronizarBarriosDesdeAws() {
         }
         if (b.localidad && !existente.localidad) existente.localidad = b.localidad;
       } else {
-        const idBarrio = 'aws-barrio-' + (b.codigo || (idx + 1));
+        const idBarrio = 'aws-barrio-' + (b.id_barrio != null ? b.id_barrio : (idx + 1));
         const item = {
           id: idBarrio,
           nombre: nombreOficial,
@@ -205,7 +204,6 @@ const PICKER = (() => {
   function cerrar() {
     cancelarBusquedaRemota();
     UI.ocultar('pickerOverlay');
-    UI.ocultar('destinosOverlay');
     if (abiertoAntes && abiertoAntes.blur) abiertoAntes.blur();
   }
   function renderCats() {
@@ -244,7 +242,7 @@ const PICKER = (() => {
     if (cnt) cnt.textContent = lista.length + (lista.length === 1 ? ' lugar' : ' lugares');
 
     const puedeResolver = typeof window !== 'undefined' && window.apiService && typeof window.apiService.resolverLugar === 'function';
-    const necesitaRemoto = puedeResolver && qTrim.length >= 4 && (lista.length === 0 || (lista.length < 2 && !hayCoincidenciaExacta(lista, qTrim)));
+    const necesitaRemoto = puedeResolver && qTrim.length >= 3 && (lista.length === 0 || (lista.length < 2 && !hayCoincidenciaExacta(lista, qTrim)));
 
     if (!lista.length) {
       if (necesitaRemoto) {

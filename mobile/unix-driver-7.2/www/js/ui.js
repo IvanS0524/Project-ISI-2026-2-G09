@@ -266,7 +266,7 @@ const UI = (() => {
   }
 
   function calcularComisionViajeRemoto(vr, tarifaNum, estadoLocal) {
-    if (estadoLocal === 'cancelado') return 0;
+    if (estadoLocal !== 'pagado') return 0;
     const numFinito = v => (v != null && v !== '' && isFinite(Number(v))) ? Number(v) : null;
 
     if (vr && vr.comision && typeof vr.comision === 'object') {
@@ -299,7 +299,9 @@ const UI = (() => {
     const estadoUpper = String(vr.estado || '').toUpperCase();
     const estadoLocal = estadoUpper === 'CANCELADO'
       ? 'cancelado'
-      : (estadoUpper === 'COMPLETADO' ? 'pagado' : 'finalizado');
+      : (estadoUpper === 'COMPLETADO'
+        ? 'pagado'
+        : (estadoUpper === 'SOLICITADO' ? 'pendiente' : 'en_curso'));
 
     return {
       id: 'V-' + vr.id_viaje,
@@ -400,7 +402,7 @@ const UI = (() => {
           <div class="hist-item">
             <header>
               <b>${v.origen ? v.origen + ' → ' : ''}${v.destino || '—'}</b>
-              <span class="tag ${v.estado}">${v.estado === 'pagado' ? 'Pagado' : v.estado === 'cancelado' ? 'Cancelado' : 'Finalizado'}</span>
+              <span class="tag ${v.estado}">${v.estado === 'pagado' ? 'Pagado' : v.estado === 'cancelado' ? 'Cancelado' : v.estado === 'en_curso' ? 'En curso' : v.estado === 'pendiente' ? 'Pendiente' : 'Finalizado'}</span>
             </header>
             <div class="h-row"><span>${v.fecha} · ${vehLabel(v.vehiculo)}${v.km ? ' · ' + v.km + ' km' : ''}${v.duracionMin ? ' · ' + v.duracionMin + ' min' : ''}</span><span class="h-price">${money(v.tarifa)}</span></div>
             ${v.conductor ? `<div class="h-row"><span>${v.conductor} · ${v.plataforma || '—'}</span><span>${v.comision ? 'comisión ' + money(v.comision) : ''}</span></div>` : ''}
@@ -555,7 +557,11 @@ const UI = (() => {
       return;
     }
 
-    const idUsuario = (s && s.id_usuario) ? Number(s.id_usuario) : 1;
+    const idUsuario = (s && !s.invitado && s.id_usuario != null) ? Number(s.id_usuario) : null;
+    if (!idUsuario || !Number.isFinite(idUsuario) || idUsuario <= 0) {
+      setNotice('perfilNotice', 'Debes iniciar sesión con una cuenta válida para actualizar tu perfil.', 'error');
+      return;
+    }
     const payload = {
       nombre,
       telefono: telefono || null,
@@ -731,14 +737,9 @@ const UI = (() => {
     goToScreen(0, true);
   }
 
-  function reloj() {
-    const c = document.getElementById('clock');
-    if (c) c.textContent = new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
-  }
-
   return { goToScreen, irAInicio, pantallaPorEstadoViaje, actualizarBannerViajeActivo,
     atras, mostrar, ocultar, setNotice, actualizarBadgeUsuario, renderFrecuentes,
-    renderHistorial, sincronizarHistorialDesdeAws, limpiarHistorialDOM, limpiarHistorial, abrirCuenta, cerrarCuenta, guardarPerfil, limpiarUIviaje, reloj,
+    renderHistorial, sincronizarHistorialDesdeAws, limpiarHistorialDOM, limpiarHistorial, abrirCuenta, cerrarCuenta, guardarPerfil, limpiarUIviaje,
     abrirMasModal, cerrarMasModal, cerrarSesion,
     get pantalla() { return pantalla; } };
 })();

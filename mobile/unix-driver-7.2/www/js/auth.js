@@ -9,9 +9,9 @@
    ============================================================ */
 
 const AUTH = (() => {
-  const K_USERS = 'unixdriver.users.v2';
   const K_SES = 'unixdriver.sesion.v2';
-  const K_RESET = 'unixdriver.reset.v2';
+  const K_LEGACY_USERS = 'unixdriver.users.v2';
+  const K_LEGACY_RESET = 'unixdriver.reset.v2';
 
   const leer = (k, def) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : def; } catch (_) { return def; } };
   const escribir = (k, v) => {
@@ -23,17 +23,20 @@ const AUTH = (() => {
     try { if (typeof STORE !== 'undefined') STORE.remove(k); } catch (_) { }
   };
 
-  /** Reconstruye cuentas y sesión desde el almacenamiento nativo. */
+  function limpiarRestosLegacy() {
+    borrar(K_LEGACY_USERS);
+    borrar(K_LEGACY_RESET);
+  }
+  limpiarRestosLegacy();
+
+  /** Reconstruye la sesión activa desde el almacenamiento nativo. */
   async function hidratar() {
+    limpiarRestosLegacy();
     if (typeof STORE === 'undefined') return false;
     try {
       if (!localStorage.getItem(K_SES)) {
         const s = await STORE.getJSON(K_SES, null);
         if (s) localStorage.setItem(K_SES, JSON.stringify(s));
-      }
-      if (!localStorage.getItem(K_USERS)) {
-        const u = await STORE.getJSON(K_USERS, null);
-        if (Array.isArray(u) && u.length) localStorage.setItem(K_USERS, JSON.stringify(u));
       }
     } catch (_) { return false; }
     return true;
@@ -41,23 +44,6 @@ const AUTH = (() => {
 
   const mail = e => String(e || '').trim().toLowerCase();
   const emailValido = e => /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(mail(e));
-
-  function hash(pass, salt) {
-    const txt = salt + '|' + pass;
-    if (window.crypto && crypto.subtle && crypto.subtle.digest && window.TextEncoder) {
-      return crypto.subtle.digest('SHA-256', new TextEncoder().encode(txt)).then(buf => {
-        let h = '';
-        new Uint8Array(buf).forEach(b => { h += b.toString(16).padStart(2, '0'); });
-        return 'sha256:' + h;
-      }).catch(() => 'djb2:' + djb2(txt));
-    }
-    return Promise.resolve('djb2:' + djb2(txt));
-  }
-  function djb2(t) { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) >>> 0; return h.toString(16); }
-  const salt = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-
-  const usuarios = () => leer(K_USERS, []);
-  const buscar = e => usuarios().find(u => u.email === mail(e)) || null;
 
   /* ============ Llamada auxiliar al Backend FastAPI vía apiService ============ */
   async function peticionBackend(ruta, metodo = 'GET', cuerpo = null, timeoutMs = 7000) {
@@ -104,11 +90,16 @@ const AUTH = (() => {
 
     if (api.ok && api.data && typeof api.data.id_usuario === 'number') {
       limpiarEstadoHistorialEnSesion();
-      const u = await guardarLocal(api.data.nombre || nombre, email, pass, api.data.id_usuario, 'aws_rds');
+      const correoReg = mail(api.data.correo || email);
       return {
         ok: true,
         nube: true,
-        usuario: { id_usuario: u.id_usuario, email: u.email, nombre: u.nombre }
+        usuario: {
+          id_usuario: api.data.id_usuario,
+          email: correoReg,
+          correo: correoReg,
+          nombre: (api.data.nombre || nombre).trim()
+        }
       };
     }
 
@@ -150,13 +141,6 @@ const AUTH = (() => {
     }
 
     if (api.ok && api.data && typeof api.data.id_usuario === 'number') {
-      const idRol = Number(
-        api.data.id_rol != null
-          ? api.data.id_rol
-          : (api.data.rol && api.data.rol.id_rol != null ? api.data.rol.id_rol : 1)
-      );
-      const estadoUsr = String(api.data.estado || 'ACTIVO').toUpperCase();
-      await guardarLocal(api.data.nombre, email, pass, api.data.id_usuario, 'aws_rds', idRol, estadoUsr);
       const sesionObj = guardarSesionDesdeBackend(api.data, recordar, 'aws_rds');
       return { ok: true, usuario: sesionObj };
     }
@@ -412,14 +396,6 @@ const AUTH = (() => {
       estado: cambios.estado ? String(cambios.estado).toUpperCase() : (s.estado || 'ACTIVO')
     });
     escribir(K_SES, nueva);
-    if (nueva.email) {
-      const lista = usuarios().map(u => u.email === mail(nueva.email) ? Object.assign({}, u, {
-        nombre: nueva.nombre,
-        telefono: nueva.telefono,
-        fecha_nacimiento: nueva.fecha_nacimiento
-      }) : u);
-      escribir(K_USERS, lista);
-    }
     return nueva;
   }
   function invitado() {
@@ -432,7 +408,7 @@ const AUTH = (() => {
     if (!emailValido(email)) {
       return { ok: false, code: 'EMAIL_INVALIDO', error: 'Escribe un correo válido, por ejemplo nombre@correo.com.' };
     }
-    borrar(K_RESET);
+    limpiarRestosLegacy();
     try {
       let data = null;
       if (typeof window !== 'undefined' && window.apiService && typeof window.apiService.solicitarRecuperacion === 'function') {
@@ -474,7 +450,7 @@ const AUTH = (() => {
     if (pass !== pass2) {
       return { ok: false, code: 'PASS_DISTINTA', error: 'Las contraseñas no coinciden.' };
     }
-    borrar(K_RESET);
+    limpiarRestosLegacy();
     try {
       let data = null;
       if (typeof window !== 'undefined' && window.apiService && typeof window.apiService.confirmarRecuperacion === 'function') {
@@ -503,57 +479,35 @@ const AUTH = (() => {
     }
   }
 
-  /* Guarda la cuenta también en el dispositivo: permite ingresar sin conexión. */
-  async function guardarLocal(nombre, email, pass, idUsuario = 1, origen = 'aws_rds', idRol = 1, estado = 'ACTIVO') {
-    const s = salt();
-    const u = {
-      id_usuario: idUsuario || 1,
-      id_rol: Number(idRol) || 1,
-      estado: String(estado || 'ACTIVO').toUpperCase(),
-      email: mail(email),
-      nombre: (nombre || '').trim() || mail(email).split('@')[0],
-      salt: s,
-      hash: await hash(pass, s),
-      creado: new Date().toISOString(),
-      origen
-    };
-    const lista = usuarios().filter(x => x.email !== u.email);
-    lista.push(u);
-    escribir(K_USERS, lista);
-    return u;
-  }
-
-  function google() {
-    const clientId = (typeof window !== 'undefined' && typeof window.UNIX_GOOGLE_CLIENT_ID === 'string')
-      ? window.UNIX_GOOGLE_CLIENT_ID.trim()
-      : '';
-    if (!clientId) {
-      return {
-        ok: false,
-        code: 'GOOGLE_NO_CONFIGURADO',
-        error: 'El acceso con Google no está configurado en esta instalación. Inicia sesión con tu correo y contraseña.'
-      };
-    }
-    return {
-      ok: false,
-      code: 'GOOGLE_NO_DISPONIBLE',
-      error: 'No se pudo conectar con Google. Verifica tu conexión a internet o inicia sesión con tu correo y contraseña.'
-    };
-  }
-
-  function eliminarCuenta() {
+  async function eliminarCuenta() {
     const s = sesion();
-    if (!s || !s.email) { salir(); return { ok: true }; }
-    escribir(K_USERS, usuarios().filter(u => u.email !== s.email));
+    const idUsuario = (s && !s.invitado && s.id_usuario != null) ? Number(s.id_usuario) : null;
+    if (idUsuario && Number.isFinite(idUsuario) && idUsuario > 0) {
+      try {
+        if (typeof window !== 'undefined' && window.apiService && typeof window.apiService.cambiarEstadoUsuario === 'function') {
+          await window.apiService.cambiarEstadoUsuario(idUsuario, 'INACTIVO');
+        } else {
+          const api = await peticionBackend(`/usuarios/${encodeURIComponent(idUsuario)}/estado`, 'PATCH', { estado: 'INACTIVO' });
+          if (!api.ok) {
+            throw new Error(extraerDetalleBackend(api, 'No se pudo inactivar tu cuenta en el servidor.'));
+          }
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          error: (err && err.message) || 'No se pudo eliminar tu cuenta en el servidor. Inténtalo de nuevo.'
+        };
+      }
+    }
+    limpiarRestosLegacy();
     salir();
     return { ok: true };
   }
 
   return {
     registrar, ingresar, ingresarConGoogle, loginGoogleNativo, inicializarGoogleNativo, esPlataformaNativa,
-    sesion, sesionActual, salir, cerrarSesion, actualizarSesion, invitado, solicitarCodigo, cambiarConCodigo, google,
+    sesion, sesionActual, salir, cerrarSesion, actualizarSesion, invitado, solicitarCodigo, cambiarConCodigo,
     eliminarCuenta, emailValido, hidratar,
-    get nubeActiva() { return false; },
     get awsActivo() { return true; }
   };
 })();
