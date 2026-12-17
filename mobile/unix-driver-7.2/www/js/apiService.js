@@ -373,21 +373,34 @@
         method: 'POST',
         body: { id_oferta: Number(idOferta) }
       });
-      if (!res.ok) throw new Error(extraerError(res, 'Error al solicitar el viaje'));
+      if (!res.ok) {
+        const err = new Error(extraerError(res, 'Error al solicitar el viaje'));
+        err.status = res.status;
+        err.redError = !!res.redError;
+        throw err;
+      }
       return res.data;
     },
 
     // 8. Actualizar estado del viaje y liquidar comisión en COMPLETADO (PATCH /viajes/{id_viaje}/estado)
-    async actualizarEstadoViaje(idViaje, estado, precioFinal = null) {
+    async actualizarEstadoViaje(idViaje, estado, precioFinal = null, opciones = {}) {
       const cuerpo = { estado: String(estado || '').toUpperCase() };
       if (precioFinal != null && isFinite(Number(precioFinal))) {
         cuerpo.precio_final = Number(precioFinal);
+      }
+      if (opciones && (opciones.esNoShow === true || opciones.es_no_show === true)) {
+        cuerpo.es_no_show = true;
       }
       const res = await peticion(`/viajes/${encodeURIComponent(idViaje)}/estado`, {
         method: 'PATCH',
         body: cuerpo
       });
-      if (!res.ok) throw new Error(extraerError(res, 'No se pudo actualizar el estado del viaje'));
+      if (!res.ok) {
+        const err = new Error(extraerError(res, 'No se pudo actualizar el estado del viaje'));
+        err.status = res.status;
+        err.redError = !!res.redError;
+        throw err;
+      }
       return res.data;
     },
 

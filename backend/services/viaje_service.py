@@ -16,6 +16,7 @@ from backend.models.viaje import Viaje
 from backend.schemas.viaje import ViajeActualizarEstado, ViajeCrear
 
 TIMEOUT_VIAJE_SOLICITADO_MIN = 5
+TARIFA_NO_SHOW = Decimal("3000.00")
 ESTADOS_TERMINALES_VIAJE = frozenset(
     {EstadoViaje.COMPLETADO, EstadoViaje.CANCELADO}
 )
@@ -239,6 +240,9 @@ def actualizar_estado_viaje(
         )
 
     campos = datos.model_dump(exclude_unset=True)
+    # Liquidación controlada exclusivamente por el servidor (se ignora monto arbitrario del cliente)
+    campos.pop("precio_final", None)
+    campos.pop("es_no_show", None)
     fecha_inicio_in = _normalizar_utc_naive(datos.fecha_hora_inicio)
     fecha_fin_in = _normalizar_utc_naive(datos.fecha_hora_fin)
     fecha_inicio_db = _normalizar_utc_naive(viaje.fecha_hora_inicio)
@@ -269,8 +273,11 @@ def actualizar_estado_viaje(
                 if fecha_inicio_ef is None or ahora_utc >= fecha_inicio_ef
                 else fecha_inicio_ef
             )
-        if campos.get("precio_final") is None and viaje.oferta is not None:
-            campos["precio_final"] = viaje.oferta.precio_estimado
+        campos["precio_final"] = (
+            viaje.oferta.precio_estimado
+            if (viaje.oferta is not None and viaje.oferta.precio_estimado is not None)
+            else Decimal("0.00")
+        )
 
     elif datos.estado == EstadoViaje.CANCELADO:
         if campos.get("fecha_hora_fin") is None:
@@ -280,8 +287,7 @@ def actualizar_estado_viaje(
                 if fecha_inicio_ef is None or ahora_utc >= fecha_inicio_ef
                 else fecha_inicio_ef
             )
-        if campos.get("precio_final") is None:
-            campos["precio_final"] = Decimal("0.00")
+        campos["precio_final"] = TARIFA_NO_SHOW if datos.es_no_show else Decimal("0.00")
 
     try:
         viaje_actualizado = viaje_repository.actualizar_estado_viaje(
@@ -305,6 +311,11 @@ def actualizar_estado_viaje(
                 )
 
         viaje_repository.confirmar_transaccion(db, viaje_actualizado)
+        if db is not None and viaje_actualizado.estado == EstadoViaje.COMPLETADO:
+            return (
+                viaje_repository.obtener_viaje_por_id(db, viaje_actualizado.id_viaje)
+                or viaje_actualizado
+            )
         return viaje_actualizado
     except Exception:
         viaje_repository.revertir_transaccion(db)

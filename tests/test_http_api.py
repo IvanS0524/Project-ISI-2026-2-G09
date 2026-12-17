@@ -124,6 +124,10 @@ def test_http_health_y_raiz(http_client: TestClient):
     assert resp_health.status_code == 200
     assert resp_health.json() == {"status": "ok", "service": "UniX Driver API"}
 
+    resp_ready = http_client.get("/ready")
+    assert resp_ready.status_code == 200
+    assert resp_ready.json() == {"status": "ready", "database": "ok"}
+
 
 def test_http_registro_login_perfil_rbac_e_idor(http_client: TestClient):
     """Valida ciclo HTTP de registro (sin escalada), login JWT, perfil y protección 401/403."""
@@ -371,3 +375,141 @@ def test_http_busqueda_carro_moto_viaje_comision_y_admin(http_client: TestClient
     assert r_cfg.status_code == 201
     assert r_cfg.json()["id_administrador"] == id_admin
     assert Decimal(str(r_cfg.json()["porcentaje"])) == Decimal("12.50")
+
+
+def test_http_liquidacion_servidor_e_historial_comision_inmutable(http_client: TestClient):
+    """Valida UD-02 (liquidación controlada en servidor) y UD-03 (comisión histórica inmutable)."""
+    r_reg = http_client.post(
+        "/usuarios/registro",
+        json={
+            "nombre": "Laura Financiera",
+            "correo": "laura.fin@correo.com",
+            "contrasena": "ClaveSegura123",
+        },
+    )
+    assert r_reg.status_code == 201
+    id_p = r_reg.json()["id_usuario"]
+    token_p = r_reg.json()["access_token"]
+
+    r_adm = http_client.post(
+        "/usuarios/login",
+        json={"correo": "admin.http@unixdriver.co", "contrasena": "AdminClave123*"},
+    )
+    assert r_adm.status_code == 200
+    token_admin = r_adm.json()["access_token"]
+
+    # Fijar tasa vigente inicial en 5.50%
+    assert (
+        http_client.post(
+            "/comisiones/configuracion",
+            json={
+                "porcentaje": "5.50",
+                "fecha_inicio": datetime.now(timezone.utc).isoformat(),
+            },
+            headers=_auth_header(token_admin),
+        ).status_code
+        == 201
+    )
+
+    r_busq = http_client.post(
+        "/busquedas/",
+        json={"origen": "Manga", "destino": "Centro", "tipo_vehiculo": "CARRO"},
+        headers=_auth_header(token_p),
+    )
+    assert r_busq.status_code == 201
+    ofertas = r_busq.json()["ofertas"]
+    assert len(ofertas) == 3
+
+    # 1) Completar viaje intentando manipular precio_final="1.00" -> el servidor fija precio_estimado
+    r_sol1 = http_client.post(
+        "/viajes/solicitar",
+        json={"id_oferta": ofertas[0]["id_oferta"]},
+        headers=_auth_header(token_p),
+    )
+    assert r_sol1.status_code == 201
+    id_v1 = r_sol1.json()["id_viaje"]
+
+    precio_esp1 = Decimal(str(ofertas[0]["precio_estimado"]))
+    comision_esp1 = round((precio_esp1 * Decimal("5.50")) / Decimal("100"), 2)
+
+    r_comp1 = http_client.patch(
+        f"/viajes/{id_v1}/estado",
+        json={"estado": "COMPLETADO", "precio_final": "1.00"},
+        headers=_auth_header(token_p),
+    )
+    assert r_comp1.status_code == 200
+    body_comp1 = r_comp1.json()
+    assert Decimal(str(body_comp1["precio_final"])) == precio_esp1
+    assert Decimal(str(body_comp1["comision_porcentaje"])) == Decimal("5.50")
+    assert Decimal(str(body_comp1["comision_monto"])) == comision_esp1
+    assert body_comp1["comision_estado"] == "GENERADA"
+
+    # Cambiar tasa activa a 4.40% y comprobar que el viaje antiguo conserva 5.50% en el historial
+    assert (
+        http_client.post(
+            "/comisiones/configuracion",
+            json={
+                "porcentaje": "4.40",
+                "fecha_inicio": datetime.now(timezone.utc).isoformat(),
+            },
+            headers=_auth_header(token_admin),
+        ).status_code
+        == 201
+    )
+
+    r_hist = http_client.get(f"/viajes/usuario/{id_p}", headers=_auth_header(token_p))
+    assert r_hist.status_code == 200
+    hist = r_hist.json()
+    assert len(hist) == 1
+    assert Decimal(str(hist[0]["precio_final"])) == precio_esp1
+    assert Decimal(str(hist[0]["comision_porcentaje"])) == Decimal("5.50")
+    assert Decimal(str(hist[0]["comision_monto"])) == comision_esp1
+    assert hist[0]["comision_estado"] == "GENERADA"
+
+    # 2) Cancelar con es_no_show=True ignorando precio_final manipulado -> 3000.00
+    r_sol2 = http_client.post(
+        "/viajes/solicitar",
+        json={"id_oferta": ofertas[1]["id_oferta"]},
+        headers=_auth_header(token_p),
+    )
+    assert r_sol2.status_code == 201
+    id_v2 = r_sol2.json()["id_viaje"]
+    r_noshow = http_client.patch(
+        f"/viajes/{id_v2}/estado",
+        json={"estado": "CANCELADO", "es_no_show": True, "precio_final": "99999.00"},
+        headers=_auth_header(token_p),
+    )
+    assert r_noshow.status_code == 200
+    assert Decimal(str(r_noshow.json()["precio_final"])) == Decimal("3000.00")
+    assert Decimal(str(r_noshow.json()["comision_monto"])) == Decimal("0.00")
+
+    # 3) Cancelar sin es_no_show ignorando precio_final manipulado -> 0.00
+    r_sol3 = http_client.post(
+        "/viajes/solicitar",
+        json={"id_oferta": ofertas[2]["id_oferta"]},
+        headers=_auth_header(token_p),
+    )
+    assert r_sol3.status_code == 201
+    id_v3 = r_sol3.json()["id_viaje"]
+    r_cancel = http_client.patch(
+        f"/viajes/{id_v3}/estado",
+        json={"estado": "CANCELADO", "precio_final": "7500.00"},
+        headers=_auth_header(token_p),
+    )
+    assert r_cancel.status_code == 200
+    assert Decimal(str(r_cancel.json()["precio_final"])) == Decimal("0.00")
+    assert Decimal(str(r_cancel.json()["comision_monto"])) == Decimal("0.00")
+
+
+def test_http_rechaza_contrasenas_mayores_72_bytes_utf8(http_client: TestClient):
+    """Valida UD-12: rechazo 422 en contraseñas ASCII (>72 chars) y multibyte UTF-8 (>72 bytes)."""
+    for idx, clave_larga in enumerate(("A" * 73, "á" * 37, "🔒" * 19)):
+        resp = http_client.post(
+            "/usuarios/registro",
+            json={
+                "nombre": f"Usuario Largo {idx}",
+                "correo": f"largo{idx}@correo.com",
+                "contrasena": clave_larga,
+            },
+        )
+        assert resp.status_code == 422

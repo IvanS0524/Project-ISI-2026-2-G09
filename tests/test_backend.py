@@ -894,3 +894,37 @@ def test_gemini_api_key_en_header_y_cors_restringido(monkeypatch):
     origenes = obtener_cors_origins()
     assert "*" not in origenes
     assert origenes == ["https://ivans0524.github.io", "http://localhost"]
+
+
+def test_ready_endpoint_retorna_503_si_bd_falla():
+    """Valida UD-06: GET /ready retorna HTTP 503 si la consulta de BD falla."""
+    from fastapi import HTTPException
+    from backend.main import verificar_disponibilidad_bd
+
+    class BrokenSession:
+        def execute(self, *_args, **_kwargs):
+            raise RuntimeError("Conexión caída")
+
+    with pytest.raises(HTTPException) as exc_info:
+        verificar_disponibilidad_bd(db=BrokenSession())
+    assert exc_info.value.status_code == 503
+
+
+def test_validacion_contrasena_72_bytes_utf8_registro_y_recuperacion():
+    """Valida UD-12: esquemas rechazan contraseñas > 72 bytes UTF-8 (ASCII y multibyte)."""
+    from pydantic import ValidationError
+    from backend.schemas.usuario import RecuperacionConfirmar, UsuarioCrear
+
+    for clave_invalida in ("B" * 73, "á" * 37, "🚗" * 19):
+        with pytest.raises(ValidationError):
+            UsuarioCrear(
+                nombre="Test Limite",
+                correo="limite@correo.com",
+                contrasena=clave_invalida,
+            )
+        with pytest.raises(ValidationError):
+            RecuperacionConfirmar(
+                correo="limite@correo.com",
+                codigo="123456",
+                nueva_contrasena=clave_invalida,
+            )

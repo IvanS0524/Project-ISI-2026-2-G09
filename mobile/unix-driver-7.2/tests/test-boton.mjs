@@ -53,6 +53,7 @@ const patchViajesLog = [];
 let simularFalloPago = false;
 let forzarComisionesAnuladas = false;
 let forzar401EnHistorial = false;
+let forzar409Solicitar = false;
 const authHeadersVistos = [];
 w.fetch = async (url, opts = {}) => {
   const u = String(url);
@@ -81,6 +82,9 @@ w.fetch = async (url, opts = {}) => {
     };
   }
   if (u.endsWith('/viajes/solicitar') && (opts.method || 'GET').toUpperCase() === 'POST') {
+    if (forzar409Solicitar) {
+      return { ok: false, status: 409, json: async () => ({ detail: 'La oferta ya fue tomada por otro viaje.' }) };
+    }
     return { ok: true, status: 201, json: async () => ({ id_viaje: 888, estado: 'SOLICITADO' }) };
   }
   const mViajeEst = u.match(/\/viajes\/(\d+)\/estado$/);
@@ -90,7 +94,17 @@ w.fetch = async (url, opts = {}) => {
     }
     const body = JSON.parse(opts.body || '{}');
     patchViajesLog.push({ id_viaje: Number(mViajeEst[1]), ...body });
-    return { ok: true, status: 200, json: async () => ({ id_viaje: Number(mViajeEst[1]), estado: body.estado, precio_final: body.precio_final }) };
+    const precioSrv = body.estado === 'CANCELADO'
+      ? (body.es_no_show ? 3000 : 0)
+      : (body.precio_final != null ? Number(body.precio_final) : 14000);
+    const respViaje = { id_viaje: Number(mViajeEst[1]), estado: body.estado, precio_final: precioSrv };
+    if (body.estado === 'COMPLETADO') {
+      const pct = Number(configComisionHist[0].porcentaje || 10);
+      respViaje.comision_porcentaje = pct;
+      respViaje.comision_estado = 'GENERADA';
+      respViaje.comision_monto = Number(((precioSrv * pct) / 100).toFixed(2));
+    }
+    return { ok: true, status: 200, json: async () => respViaje };
   }
   if (u.endsWith('/usuarios/registro')) {
     const body = JSON.parse(opts.body || '{}');
@@ -540,8 +554,8 @@ w.eval('FLOW.cancelarPorNoShow()'); await new Promise(r => setTimeout(r, 80));
 const ultimoPatchNoShow = patchViajesLog[patchViajesLog.length - 1];
 const histTrasNoShow = JSON.parse(w.localStorage.getItem('unixdriver.historial.v3.1') || '[]');
 const sanciones1 = JSON.parse(w.localStorage.getItem('unixdriver.sanciones.v1.1') || '{}');
-t('No-Show envía CANCELADO con sanción $3.000, guarda historial, registra strike 1/3 y abre modal informativo',
-  !!ultimoPatchNoShow && ultimoPatchNoShow.estado === 'CANCELADO' && Number(ultimoPatchNoShow.precio_final) === 3000 &&
+t('No-Show envía CANCELADO con es_no_show=true y sanción $3.000, guarda historial, registra strike 1/3 y abre modal informativo',
+  !!ultimoPatchNoShow && ultimoPatchNoShow.estado === 'CANCELADO' && ultimoPatchNoShow.es_no_show === true && Number(ultimoPatchNoShow.precio_final) === 3000 &&
   !$('noShowModalOverlay').classList.contains('hidden') && sanciones1.strikes === 1 &&
   histTrasNoShow[0] && Number(histTrasNoShow[0].tarifa) === 3000 && /No-Show/i.test(histTrasNoShow[0].motivo));
 click($('btnCerrarNoShowModal')); await new Promise(r => setTimeout(r, 30));
@@ -664,6 +678,58 @@ t('styles-app.css incluye estilo primario perfil Admin, unixSpin, unixFadeSlide 
   /#0B46C4/.test(cssApp) && /#09389E/.test(cssApp) &&
   /@keyframes unixSpin/.test(cssApp) && /@keyframes unixFadeSlide/.test(cssApp) &&
   /scale\(0\.97\)/.test(cssApp));
+
+// UD-05: Anti-XSS en historial y UD-03: comisión histórica inmutable aunque cambie COMISION_PCT
+w.eval('AUTH.cerrarSesion()'); await new Promise(r => setTimeout(r, 40));
+$('aEmail').value = 'luis@correo.com'; $('aPass').value = 'clave123'; click($('authBtn'));
+await new Promise(r => setTimeout(r, 220));
+mockViajes.unshift({
+  id_viaje: 888,
+  estado: 'COMPLETADO',
+  precio_final: 12000,
+  fecha_hora_inicio: '2026-11-29T10:00:00',
+  comision_porcentaje: 5.5,
+  comision_monto: 660,
+  comision_estado: 'GENERADA',
+  oferta: {
+    precio_estimado: 12000,
+    distancia: 3.1,
+    tiempo_estimado: 9,
+    plataforma: { nombre: 'Uber' },
+    conductor: { nombre: '<b>Conductor</b>' },
+    vehiculo: { tipo: 'Automovil' },
+    busqueda: {
+      origen: '<img src=x onerror="window.__xss=1">',
+      destino: '<script>window.__xss=2</script>',
+      id_usuario: 1
+    }
+  }
+});
+await w.eval('sincronizarComisionActivaDesdeNube(true)'); // COMISION_PCT = 0.044
+await w.eval('UI.sincronizarHistorialDesdeAws(1)');
+w.eval('UI.goToScreen(10)'); await new Promise(r => setTimeout(r, 60));
+const histXss = JSON.parse(w.localStorage.getItem('unixdriver.historial.v3.1') || '[]');
+const domImgScript = d.querySelectorAll('#histList img, #histList script').length;
+const histText = $('histList').textContent;
+t('historial neutraliza payloads XSS en origen/destino y los muestra como texto literal',
+  w.__xss === undefined && domImgScript === 0 &&
+  histText.includes('<img src=x onerror="window.__xss=1">') &&
+  histText.includes('<script>window.__xss=2</script>'));
+t('historial usa comision_monto histórico del backend (660) aunque COMISION_PCT sea 4.4%',
+  w.eval('COMISION_PCT') === 0.044 && histXss[0] && histXss[0].comision === 660);
+mockViajes.shift();
+
+// UD-14: Error 409 diferenciado en seleccionarOferta sin fetch directo sin Bearer
+w.eval('UI.goToScreen(1)'); await new Promise(r => setTimeout(r, 40));
+w.eval("PICKER.elegir('Bocagrande')"); await new Promise(r => setTimeout(r, 200));
+click($('btnBuscar')); await new Promise(r => setTimeout(r, 1100));
+forzar409Solicitar = true;
+click(d.querySelector('#offers .offer')); await new Promise(r => setTimeout(r, 100));
+forzar409Solicitar = false;
+t('seleccionarOferta diferencia error 409 de oferta no disponible sin mostrar error genérico de red',
+  $('screen2').classList.contains('active') &&
+  /oferta ya fue tomada|no está disponible/i.test($('offersNotice').textContent) &&
+  !/No se pudo conectar/i.test($('offersNotice').textContent));
 
 t('errores JS: ' + errs.length, errs.length === 0, errs.slice(0,2).join(' | '));
 console.log(`TOTAL ${pass}/${pass+fail} PASS`);

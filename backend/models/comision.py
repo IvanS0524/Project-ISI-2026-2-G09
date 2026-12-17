@@ -108,7 +108,7 @@ class Comision(Base):
     )
 
     # Relaciones
-    viaje: Mapped["Viaje"] = relationship("Viaje")
+    viaje: Mapped["Viaje"] = relationship("Viaje", back_populates="comision")
     configuracion: Mapped["ConfiguracionComision"] = relationship(
         "ConfiguracionComision", back_populates="comisiones"
     )

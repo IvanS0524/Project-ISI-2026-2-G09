@@ -53,9 +53,15 @@ def _es_hash_sha256_legado(valor: str) -> bool:
 
 
 def _encriptar_contrasena(contrasena_plana: str) -> str:
-    """Genera un hash seguro con bcrypt (cost factor 12)."""
+    """Genera un hash seguro con bcrypt (cost factor 12), validando el límite de 72 bytes UTF-8."""
+    contrasena_bytes = contrasena_plana.encode("utf-8")
+    if len(contrasena_bytes) > 72:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="La contraseña no puede superar los 72 bytes en formato UTF-8.",
+        )
     return bcrypt.hashpw(
-        contrasena_plana.encode("utf-8"),
+        contrasena_bytes,
         bcrypt.gensalt(rounds=12),
     ).decode("utf-8")
 
