@@ -446,6 +446,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // 4) Sincronizar tasa de comisión activa desde la nube y recuperar datos persistidos
   try {
+    if (window.apiService && typeof window.apiService.onUnauthorized === 'function') {
+      window.apiService.onUnauthorized(() => {
+        const sActiva = (typeof AUTH !== 'undefined' && typeof AUTH.sesionActual === 'function')
+          ? AUTH.sesionActual()
+          : null;
+        if (sActiva && !sActiva.invitado) {
+          AUTH_UI.salir();
+          UI.setNotice('authNotice', 'Tu sesión ha expirado. Inicia sesión nuevamente.', 'error');
+        }
+      });
+    }
+  } catch (_) { }
+  try {
     if (typeof sincronizarComisionActivaDesdeNube === 'function') {
       await sincronizarComisionActivaDesdeNube(true);
     }
@@ -453,8 +466,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   try { await AUTH.hidratar(); } catch (_) { }
   try { await hidratarPersistencia(); } catch (_) { }
 
-  // 5) Sesión existente → entrar directo (Administrador o Pasajero)
-  const s = AUTH.sesionActual();
+  // 5) Sesión existente → validar que tenga JWT o forzar re-autenticación limpia
+  let s = AUTH.sesionActual();
+  if (s && !s.invitado && !String(s.access_token || '').trim()) {
+    try { AUTH.cerrarSesion(); } catch (_) { }
+    s = null;
+  }
+  if (s && s.access_token && window.apiService && typeof window.apiService.setToken === 'function') {
+    window.apiService.setToken(s.access_token);
+  }
   UI.actualizarBadgeUsuario();
   if (s && Number(s.id_rol) === 2 && typeof ADMIN !== 'undefined' && typeof ADMIN.abrir === 'function') {
     ADMIN.abrir();

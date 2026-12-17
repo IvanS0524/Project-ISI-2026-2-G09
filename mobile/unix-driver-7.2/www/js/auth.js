@@ -29,16 +29,21 @@ const AUTH = (() => {
   }
   limpiarRestosLegacy();
 
-  /** Reconstruye la sesión activa desde el almacenamiento nativo. */
+  /** Reconstruye la sesión activa desde el almacenamiento nativo y sincroniza el JWT. */
   async function hidratar() {
     limpiarRestosLegacy();
-    if (typeof STORE === 'undefined') return false;
-    try {
-      if (!localStorage.getItem(K_SES)) {
-        const s = await STORE.getJSON(K_SES, null);
-        if (s) localStorage.setItem(K_SES, JSON.stringify(s));
-      }
-    } catch (_) { return false; }
+    if (typeof STORE !== 'undefined') {
+      try {
+        if (!localStorage.getItem(K_SES)) {
+          const s = await STORE.getJSON(K_SES, null);
+          if (s) localStorage.setItem(K_SES, JSON.stringify(s));
+        }
+      } catch (_) { return false; }
+    }
+    const sesActual = sesion();
+    if (sesActual && sesActual.access_token && typeof window !== 'undefined' && window.apiService && typeof window.apiService.setToken === 'function') {
+      window.apiService.setToken(sesActual.access_token);
+    }
     return true;
   }
 
@@ -80,8 +85,7 @@ const AUTH = (() => {
     const api = await peticionBackend('/usuarios/registro', 'POST', {
       nombre: nombre.trim(),
       correo: mail(email),
-      contrasena: String(pass),
-      id_rol: 1
+      contrasena: String(pass)
     });
 
     if (api.redError || !api.status) {
@@ -90,6 +94,10 @@ const AUTH = (() => {
 
     if (api.ok && api.data && typeof api.data.id_usuario === 'number') {
       limpiarEstadoHistorialEnSesion();
+      const accessToken = String(api.data.access_token || '').trim();
+      if (accessToken && typeof window !== 'undefined' && window.apiService && typeof window.apiService.setToken === 'function') {
+        window.apiService.setToken(accessToken);
+      }
       const correoReg = mail(api.data.correo || email);
       return {
         ok: true,
@@ -98,7 +106,8 @@ const AUTH = (() => {
           id_usuario: api.data.id_usuario,
           email: correoReg,
           correo: correoReg,
-          nombre: (api.data.nombre || nombre).trim()
+          nombre: (api.data.nombre || nombre).trim(),
+          access_token: accessToken || null
         }
       };
     }
@@ -183,6 +192,13 @@ const AUTH = (() => {
     const estadoUsr = String(usuarioApi.estado || 'ACTIVO').toUpperCase();
     const correoUsr = mail(usuarioApi.correo || usuarioApi.email);
     const nombreUsr = (usuarioApi.nombre || '').trim() || (correoUsr ? correoUsr.split('@')[0] : 'Usuario');
+    const tokenAnterior = (typeof window !== 'undefined' && window.apiService && typeof window.apiService.getToken === 'function')
+      ? window.apiService.getToken()
+      : '';
+    const accessToken = String(usuarioApi.access_token || tokenAnterior || '').trim();
+    if (accessToken && typeof window !== 'undefined' && window.apiService && typeof window.apiService.setToken === 'function') {
+      window.apiService.setToken(accessToken);
+    }
     const sesionObj = {
       id_usuario: usuarioApi.id_usuario,
       id_rol: idRol,
@@ -194,7 +210,8 @@ const AUTH = (() => {
       fecha_nacimiento: usuarioApi.fecha_nacimiento ? String(usuarioApi.fecha_nacimiento).slice(0, 10) : '',
       desde: usuarioApi.fecha_registro || new Date().toISOString(),
       recordar: !!recordar,
-      origen
+      origen,
+      access_token: accessToken
     };
     escribir(K_SES, sesionObj);
     if (Number(idRol) !== 2 && typeof UI !== 'undefined' && typeof UI.sincronizarHistorialDesdeAws === 'function') {
@@ -373,6 +390,9 @@ const AUTH = (() => {
   function cerrarSesion() {
     const s = sesion();
     borrar(K_SES);
+    if (typeof window !== 'undefined' && window.apiService && typeof window.apiService.clearToken === 'function') {
+      window.apiService.clearToken();
+    }
     limpiarEstadoHistorialEnSesion();
     if (s && s.origen === 'google_oauth' && esPlataformaNativa()) {
       try {
