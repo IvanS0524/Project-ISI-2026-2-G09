@@ -50,6 +50,8 @@ const mockViajes = [
   }
 ];
 const patchViajesLog = [];
+let simularFalloPago = false;
+let forzarComisionesAnuladas = false;
 w.fetch = async (url, opts = {}) => {
   const u = String(url);
   if (u.includes('router.project-osrm.org')) {
@@ -79,6 +81,9 @@ w.fetch = async (url, opts = {}) => {
   }
   const mViajeEst = u.match(/\/viajes\/(\d+)\/estado$/);
   if (mViajeEst && (opts.method || 'GET').toUpperCase() === 'PATCH') {
+    if (simularFalloPago) {
+      return { ok: false, status: 500, json: async () => ({ detail: 'Error temporal en pasarela de pago.' }) };
+    }
     const body = JSON.parse(opts.body || '{}');
     patchViajesLog.push({ id_viaje: Number(mViajeEst[1]), ...body });
     return { ok: true, status: 200, json: async () => ({ id_viaje: Number(mViajeEst[1]), estado: body.estado, precio_final: body.precio_final }) };
@@ -160,6 +165,23 @@ w.fetch = async (url, opts = {}) => {
     return { ok: true, status: 201, json: async () => nueva };
   }
   if (u.endsWith('/comisiones/')) {
+    if (forzarComisionesAnuladas) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [
+          {
+            id_comision: 999,
+            id_viaje: 101,
+            porcentaje_aplicado: 10,
+            fecha_generacion: '2026-11-16T14:40:00',
+            estado: 'ANULADA',
+            monto_calculado: 0,
+            viaje: mockViajes[0]
+          }
+        ]
+      };
+    }
     const pct = configComisionHist[0].porcentaje;
     const listaCom = [
       {
@@ -346,15 +368,40 @@ t('ordenamiento por precio ordena mayor a menor y menor a mayor correctamente',
   filasPrecioAsc[0].getAttribute('data-comision-id') === '2');
 w.eval("ADMIN.setOrdenComisiones('recientes')");
 click($('btnAdminPerfil')); await new Promise(r => setTimeout(r, 120));
-t('botón perfil admin abre #adminPerfilOverlay con rol y Ley 1581 de 2012', !$('adminPerfilOverlay').classList.contains('hidden') && /ID #99/.test($('adminPerfilRolBadge').textContent) && /Ley 1581 de 2012/.test($('adminPerfilOverlay').textContent));
+t('botón perfil admin abre #adminPerfilOverlay con correo real, rol y Ley 1581 de 2012',
+  !$('adminPerfilOverlay').classList.contains('hidden') &&
+  $('adminPerfilCorreo').value === 'jorge.herrera@unixdriver.com' &&
+  /ID #99/.test($('adminPerfilRolBadge').textContent) &&
+  /Ley 1581 de 2012/.test($('adminPerfilOverlay').textContent));
 $('adminPerfilNombre').value = 'Jorge Herrera Admin'; $('adminPerfilTelefono').value = '3159998877';
 click($('btnGuardarPerfilAdmin')); await new Promise(r => setTimeout(r, 150));
 const sesAdminUpd = JSON.parse(w.localStorage.getItem('unixdriver.sesion.v2') || '{}');
 t('guardar perfil admin actualiza datos vía PUT /usuarios/99 y sesión activa', sesAdminUpd.nombre === 'Jorge Herrera Admin' && /actualizado correctamente/i.test($('adminPerfilNotice').textContent));
 click($('btnCerrarPerfilAdmin')); await new Promise(r => setTimeout(r, 40));
 t('cerrar modal de perfil admin oculta #adminPerfilOverlay', $('adminPerfilOverlay').classList.contains('hidden'));
+w.eval("ADMIN.irATab('usuarios')"); await new Promise(r => setTimeout(r, 30));
+const chipSusp = d.querySelector('#adminUserChips .admin-chip[data-filtro="SUSPENDIDO"]');
+t('existe chip SUSPENDIDO en filtros de Usuarios y filtra usuarios suspendidos', !!chipSusp);
+if (chipSusp) {
+  dbUsuarios.get('luis@correo.com').estado = 'SUSPENDIDO';
+  await w.eval('ADMIN.recargarDatos(true)');
+  w.eval("ADMIN.irATab('usuarios')");
+  click(d.querySelector('#adminUserChips .admin-chip[data-filtro="SUSPENDIDO"]'));
+  await new Promise(r => setTimeout(r, 30));
+  t('chip SUSPENDIDO muestra solo cuentas SUSPENDIDO', /Luis Fernando Perez/.test($('adminUsersList').textContent) && !/Jorge Herrera/.test($('adminUsersList').textContent));
+  dbUsuarios.get('luis@correo.com').estado = 'ACTIVO';
+  await w.eval('ADMIN.recargarDatos(true)');
+}
 w.eval("ADMIN.irATab('reportes')"); await new Promise(r => setTimeout(r, 40));
-t('pestaña Reportes muestra plataformas, Top destinos y resumen operativo', /Uber/.test($('adminRepPlataformas').textContent) && /Bocagrande/.test($('adminRepDestinos').textContent) && $('repTotalFinalizados').textContent === '1');
+t('pestaña Reportes muestra plataformas, Top destinos, comisiones reales y resumen operativo',
+  /Uber/.test($('adminRepPlataformas').textContent) && /Bocagrande/.test($('adminRepDestinos').textContent) && $('repTotalFinalizados').textContent === '1');
+forzarComisionesAnuladas = true;
+await w.eval('ADMIN.recargarDatos(true)');
+w.eval("ADMIN.irATab('reportes')");
+t('KPI ingresos y Reportes muestran $ 0 cuando todas las comisiones están ANULADA (sin recálculo retroactivo)',
+  $('kpiIngresosComision').textContent.replace(/\s+/g, '') === '$0' && /Comisión:\s*\$\s*0/.test($('adminRepPlataformas').textContent));
+forzarComisionesAnuladas = false;
+await w.eval('ADMIN.recargarDatos(true)');
 click($('btnAdminLogout')); await new Promise(r => setTimeout(r, 60));
 t('cerrar sesión desde Admin oculta #adminAppView y regresa a Login', $('adminAppView').classList.contains('hidden') && !d.body.classList.contains('admin-mode') && $('screen0').classList.contains('active'));
 
@@ -543,13 +590,38 @@ click(d.querySelector('#offers .offer')); await new Promise(r => setTimeout(r, 1
 click(d.querySelector('#screen3 .btn-solicitar-viaje')); await new Promise(r => setTimeout(r, 80));
 w.eval('FLOW.llegarConductor()'); await new Promise(r => setTimeout(r, 60));
 click(d.querySelector('#screen5 .btn-primary')); await new Promise(r => setTimeout(r, 60));
+w.eval('UI.goToScreen(11)'); await new Promise(r => setTimeout(r, 40));
+t('en EN_CURSO Screen 11 oculta botón de cancelar viaje (política unificada con Screen 6)',
+  !d.querySelector('#viajeBody .btn-danger') && /no se puede cancelar/i.test($('viajeBody').textContent));
+w.eval('UI.goToScreen(6)'); await new Promise(r => setTimeout(r, 40));
+const patchesAntesFin = patchViajesLog.length;
 w.eval('FLOW.finalizarViaje()'); await new Promise(r => setTimeout(r, 100));
-t('pantalla de cobro muestra Comisión UniX Driver (4.4%) calculada con tasa sincronizada',
+t('finalizarViaje abre Screen 7 sin marcar COMPLETADO hasta confirmar pago y muestra Comisión UniX Driver (4.4%)',
+  $('screen7').classList.contains('active') &&
+  patchViajesLog.length === patchesAntesFin &&
   $('commissionLabel').textContent === 'Comisión UniX Driver (4.4%)' &&
   w.eval('tripActual().comision') === Math.round(w.eval('tripActual().tarifa') * 0.044));
-click($('payBtn')); await new Promise(r => setTimeout(r, 80));
-t('comprobante refleja Comisión UniX (4.4%) tras confirmar pago',
+simularFalloPago = true;
+click($('payBtn')); await new Promise(r => setTimeout(r, 100));
+t('si falla PATCH COMPLETADO el pago no avanza a Screen 8 y muestra error',
+  $('screen7').classList.contains('active') && !$('screen8').classList.contains('active') && !$('paymentNotice').classList.contains('hidden'));
+simularFalloPago = false;
+click($('payBtn')); await new Promise(r => setTimeout(r, 120));
+const ultimoPatchPago = patchViajesLog[patchViajesLog.length - 1];
+t('confirmar pago envía PATCH COMPLETADO y refleja Comisión UniX (4.4%) en comprobante',
+  $('screen8').classList.contains('active') &&
+  !!ultimoPatchPago && ultimoPatchPago.estado === 'COMPLETADO' &&
   /Comisión UniX \(4\.4%\)/.test($('receiptBox').textContent));
+
+// Eliminar mi cuenta envía PATCH /usuarios/{id}/estado -> INACTIVO antes de cerrar sesión
+w.confirm = () => true;
+w.eval('UI.abrirCuenta()'); await new Promise(r => setTimeout(r, 80));
+click($('btnDeleteAccount')); await new Promise(r => setTimeout(r, 120));
+t('#btnDeleteAccount marca usuario como INACTIVO en backend y cierra sesión',
+  dbUsuarios.get('luis@correo.com').estado === 'INACTIVO' &&
+  !w.localStorage.getItem('unixdriver.sesion.v2') &&
+  $('screen0').classList.contains('active'));
+await w.eval("window.apiService.cambiarEstadoUsuario(1, 'ACTIVO')");
 
 // Verificar Admin: botón Guardar cambios estilizado, animación recarga y toast
 w.eval('AUTH.cerrarSesion()'); await new Promise(r => setTimeout(r, 40));
