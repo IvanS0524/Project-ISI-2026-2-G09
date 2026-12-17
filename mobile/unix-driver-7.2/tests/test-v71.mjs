@@ -18,6 +18,7 @@ const dbUsuarios = new Map();
 const dbCodigosRec = new Map();
 let seqUsuario = 1;
 let ultimoPayloadBusqueda = null;
+let ultimoHeaderAuthBusqueda = null;
 w.fetch = async (url, opts = {}) => {
   const u = String(url);
   if (u.includes('router.project-osrm.org')) {
@@ -52,7 +53,19 @@ w.fetch = async (url, opts = {}) => {
     }
     const nuevo = { id_usuario: seqUsuario++, nombre: body.nombre, correo, contrasena: body.contrasena, id_rol: 1, estado: 'ACTIVO' };
     dbUsuarios.set(correo, nuevo);
-    return { ok: true, status: 201, json: async () => ({ id_usuario: nuevo.id_usuario, nombre: nuevo.nombre, correo: nuevo.correo, id_rol: 1, estado: 'ACTIVO' }) };
+    return {
+      ok: true,
+      status: 201,
+      json: async () => ({
+        id_usuario: nuevo.id_usuario,
+        nombre: nuevo.nombre,
+        correo: nuevo.correo,
+        id_rol: 1,
+        estado: 'ACTIVO',
+        access_token: `jwt-token-${nuevo.id_usuario}`,
+        token_type: 'bearer'
+      })
+    };
   }
   if (u.endsWith('/usuarios/login')) {
     const body = JSON.parse(opts.body || '{}');
@@ -64,16 +77,27 @@ w.fetch = async (url, opts = {}) => {
     if (body.contrasena !== usr.contrasena) {
       return { ok: false, status: 401, json: async () => ({ detail: 'Contraseña incorrecta.' }) };
     }
-    return { ok: true, status: 200, json: async () => ({ id_usuario: usr.id_usuario, nombre: usr.nombre, correo: usr.correo, id_rol: usr.id_rol || 1, estado: usr.estado || 'ACTIVO' }) };
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        id_usuario: usr.id_usuario,
+        nombre: usr.nombre,
+        correo: usr.correo,
+        id_rol: usr.id_rol || 1,
+        estado: usr.estado || 'ACTIVO',
+        access_token: `jwt-token-${usr.id_usuario}`,
+        token_type: 'bearer'
+      })
+    };
   }
   if (u.endsWith('/usuarios/recuperar/solicitar')) {
     const body = JSON.parse(opts.body || '{}');
     const correo = String(body.correo || '').toLowerCase();
-    if (!dbUsuarios.has(correo)) {
-      return { ok: false, status: 404, json: async () => ({ detail: 'No existe ninguna cuenta registrada con ese correo electrónico.' }) };
+    if (dbUsuarios.has(correo)) {
+      dbCodigosRec.set(correo, '482913');
     }
-    dbCodigosRec.set(correo, '482913');
-    return { ok: true, status: 200, json: async () => ({ ok: true, mensaje: 'Te enviamos un código de 6 dígitos a tu correo electrónico.' }) };
+    return { ok: true, status: 200, json: async () => ({ ok: true, mensaje: 'Si el correo está registrado, recibirás un código de 6 dígitos.' }) };
   }
   if (u.endsWith('/usuarios/recuperar/confirmar')) {
     const body = JSON.parse(opts.body || '{}');
@@ -99,7 +123,19 @@ w.fetch = async (url, opts = {}) => {
       usr = { id_usuario: seqUsuario++, nombre: 'Camila Google', correo, contrasena: 'oauth-hash', id_rol: 1, estado: 'ACTIVO' };
       dbUsuarios.set(correo, usr);
     }
-    return { ok: true, status: 200, json: async () => ({ id_usuario: usr.id_usuario, nombre: usr.nombre, correo: usr.correo, id_rol: usr.id_rol, estado: usr.estado }) };
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        id_usuario: usr.id_usuario,
+        nombre: usr.nombre,
+        correo: usr.correo,
+        id_rol: usr.id_rol,
+        estado: usr.estado,
+        access_token: `jwt-token-${usr.id_usuario}`,
+        token_type: 'bearer'
+      })
+    };
   }
   if (u.endsWith('/busquedas/')) {
     const ofertas_body = {
@@ -111,6 +147,7 @@ w.fetch = async (url, opts = {}) => {
       ]
     };
     try { ultimoPayloadBusqueda = JSON.parse(opts.body || '{}'); } catch (_) { ultimoPayloadBusqueda = null; }
+    ultimoHeaderAuthBusqueda = (opts && opts.headers && (opts.headers.Authorization || opts.headers.authorization)) || null;
     return {
       ok: true,
       status: 200,
@@ -198,8 +235,8 @@ t('sesión guardada', !!w.localStorage.getItem('unixdriver.sesion.v2'));
 t('barra inferior visible al ingresar', d.body.classList.contains('auth-ok'));
 w.eval("AUTH_UI.tab('recuperar')");
 $('recEmail').value = 'nadie@correo.com'; click($('recBtn')); await new Promise(r => setTimeout(r, 120));
-t('recuperar correo inexistente → muestra detail exacto del backend en alerta error',
-  $('recNotice').textContent.trim() === 'No existe ninguna cuenta registrada con ese correo electrónico.' && $('recNotice').classList.contains('error'),
+t('recuperar correo inexistente → muestra aviso genérico anti-enumeración sin error 404',
+  /bandeja de entrada/i.test($('recNotice').textContent) && $('recNotice').classList.contains('success') && !$('recPaso2').classList.contains('hidden'),
   $('recNotice').textContent.trim().slice(0,70));
 t('botón Apple eliminado del login', !$('btnApple'));
 $('recEmail').value = 'ana@correo.com'; click($('recBtn')); await new Promise(r => setTimeout(r, 120));
@@ -358,9 +395,10 @@ t('ordenarOfertasPorRecomendacion prioriza mejor puntaje y etiqueta RECOMENDADA 
   !/RECOMENDADA/.test(ofertas[1].textContent) &&
   ofertasEstado[0].plataforma === 'DiDi' &&
   ordenMulticriterio[0].nombre === 'B' && ordenMulticriterio[1].nombre === 'C');
-t('POST /busquedas/ envía coordenadas exactas y tipo_vehiculo ("CARRO")',
+t('POST /busquedas/ envía coordenadas exactas, tipo_vehiculo ("CARRO") y Authorization Bearer',
   !!ultimoPayloadBusqueda &&
   ultimoPayloadBusqueda.tipo_vehiculo === 'CARRO' &&
+  typeof ultimoHeaderAuthBusqueda === 'string' && /^Bearer jwt-token-\d+$/.test(ultimoHeaderAuthBusqueda) &&
   typeof ultimoPayloadBusqueda.origen_lat === 'number' && typeof ultimoPayloadBusqueda.origen_lon === 'number' &&
   typeof ultimoPayloadBusqueda.destino_lat === 'number' && typeof ultimoPayloadBusqueda.destino_lon === 'number');
 w.eval("UI.goToScreen(1)"); await new Promise(r => setTimeout(r, 80));
