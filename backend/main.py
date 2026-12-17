@@ -1,5 +1,7 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError, IntegrityError
 
 from backend.routes import (
     busqueda_routes,
@@ -33,6 +35,24 @@ app.include_router(viaje_routes.router)
 app.include_router(comision_routes.router)
 
 
+@app.exception_handler(IntegrityError)
+async def manejar_error_integridad(request: Request, exc: IntegrityError):
+    """Traduce violaciones de integridad de PostgreSQL/SQLAlchemy a HTTP 409 Conflict."""
+    return JSONResponse(
+        status_code=409,
+        content={"detail": "Conflicto de integridad con los datos existentes."},
+    )
+
+
+@app.exception_handler(DataError)
+async def manejar_error_datos(request: Request, exc: DataError):
+    """Traduce errores de tipo/rango de datos en SQLAlchemy a HTTP 422 Unprocessable Entity."""
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "Los datos enviados exceden el formato o rango permitido."},
+    )
+
+
 @app.get("/", tags=["Estado del Sistema"])
 def verificar_estado_api():
     """Endpoint raíz para comprobar que el servidor de UnixDriver está activo."""
@@ -41,4 +61,13 @@ def verificar_estado_api():
         "estado": "OPERATIVO",
         "ciudad": "Cartagena de Indias, Colombia",
         "documentacion": "/docs",
+    }
+
+
+@app.get("/health", tags=["Estado del Sistema"])
+def verificar_salud_api():
+    """Endpoint de salud (healthcheck) para clientes móviles, Docker y despliegue."""
+    return {
+        "status": "ok",
+        "service": "UniX Driver API",
     }

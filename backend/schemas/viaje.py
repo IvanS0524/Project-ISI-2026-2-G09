@@ -24,7 +24,7 @@ class ViajeActualizarEstado(BaseModel):
 
     estado: EstadoViaje = Field(..., examples=[EstadoViaje.COMPLETADO.value])
     precio_final: Optional[Decimal] = Field(
-        None, ge=0, examples=[Decimal("15500.00")]
+        None, ge=0, max_digits=10, decimal_places=2, examples=[Decimal("15500.00")]
     )
     fecha_hora_inicio: Optional[datetime] = None
     fecha_hora_fin: Optional[datetime] = None

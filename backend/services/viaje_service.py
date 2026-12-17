@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -16,6 +16,9 @@ from backend.models.viaje import Viaje
 from backend.schemas.viaje import ViajeActualizarEstado, ViajeCrear
 
 TIMEOUT_VIAJE_SOLICITADO_MIN = 5
+ESTADOS_TERMINALES_VIAJE = frozenset(
+    {EstadoViaje.COMPLETADO, EstadoViaje.CANCELADO}
+)
 
 # Máquina de estados del viaje: estado actual -> estados destino permitidos.
 TRANSICIONES_VIAJE: dict[EstadoViaje, set[EstadoViaje]] = {
@@ -36,10 +39,24 @@ TRANSICIONES_VIAJE: dict[EstadoViaje, set[EstadoViaje]] = {
 }
 
 
+def _ahora_utc_naive() -> datetime:
+    """Devuelve la fecha/hora actual en UTC sin tzinfo para columnas TIMESTAMP."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _normalizar_utc_naive(dt: Optional[datetime]) -> Optional[datetime]:
+    """Convierte datetimes con zona horaria a UTC naive."""
+    if dt is None:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
 def solicitar_viaje(db: Session, datos: ViajeCrear) -> Viaje:
     """
     Caso de Uso DSS05P: Selecciona una oferta de transporte y registra el viaje
-    en estado 'SOLICITADO'.
+    en estado 'SOLICITADO' dentro de una transacción atómica.
     """
     oferta = busqueda_repository.obtener_oferta_por_id(db, datos.id_oferta)
     if not oferta:
@@ -68,16 +85,22 @@ def solicitar_viaje(db: Session, datos: ViajeCrear) -> Viaje:
             detail="Esta oferta ya fue seleccionada previamente para un viaje.",
         )
 
-    viaje = viaje_repository.crear_viaje(
-        db=db,
-        datos=datos,
-        estado=EstadoViaje.SOLICITADO,
-        fecha_hora_inicio=datetime.now(),
-    )
-    busqueda_repository.actualizar_estado_oferta(
-        db, oferta, EstadoOferta.SELECCIONADA
-    )
-    return viaje
+    try:
+        viaje = viaje_repository.crear_viaje(
+            db=db,
+            id_oferta=datos.id_oferta,
+            estado=EstadoViaje.SOLICITADO,
+            fecha_hora_inicio=_ahora_utc_naive(),
+            commit=False,
+        )
+        busqueda_repository.actualizar_estado_oferta(
+            db, oferta, EstadoOferta.SELECCIONADA, commit=False
+        )
+        viaje_repository.confirmar_transaccion(db, viaje)
+        return viaje
+    except Exception:
+        viaje_repository.revertir_transaccion(db)
+        raise
 
 
 def obtener_viaje(db: Session, id_viaje: int) -> Viaje:
@@ -102,29 +125,22 @@ def limpiar_viajes_solicitados_huerfanos(
     """
     limite = timedelta(minutes=minutos_limite)
     actualizados: list[Viaje] = []
+    ahora_utc = _ahora_utc_naive()
 
     for viaje in viajes:
         if viaje.estado != EstadoViaje.SOLICITADO or viaje.fecha_hora_inicio is None:
             continue
-        ahora_cmp = (
-            datetime.now(viaje.fecha_hora_inicio.tzinfo)
-            if viaje.fecha_hora_inicio.tzinfo is not None
-            else datetime.now()
-        )
-        if (ahora_cmp - viaje.fecha_hora_inicio) > limite:
+        inicio_utc = _normalizar_utc_naive(viaje.fecha_hora_inicio)
+        if inicio_utc is None:
+            continue
+        if (ahora_utc - inicio_utc) > limite:
             viaje.estado = EstadoViaje.CANCELADO.value
             viaje.precio_final = Decimal("0.00")
-            viaje.fecha_hora_fin = (
-                ahora_cmp
-                if ahora_cmp >= viaje.fecha_hora_inicio
-                else viaje.fecha_hora_inicio
-            )
+            viaje.fecha_hora_fin = ahora_utc if ahora_utc >= inicio_utc else inicio_utc
             actualizados.append(viaje)
 
     if actualizados:
-        db.commit()
-        for viaje in actualizados:
-            db.refresh(viaje)
+        viaje_repository.persistir_viajes_actualizados(db, actualizados)
 
     return viajes
 
@@ -153,55 +169,102 @@ def actualizar_estado_viaje(
 ) -> Viaje:
     """
     Actualiza el estado de un viaje (SOLICITADO -> ACEPTADO -> EN_CURSO -> COMPLETADO / CANCELADO).
-    Si pasa a COMPLETADO, fija precio_final y genera la comisión correspondiente.
+    Rechaza mutaciones sobre estados terminales, normaliza fechas a UTC y genera la comisión
+    de forma atómica cuando pasa a COMPLETADO.
     """
     viaje = obtener_viaje(db, id_viaje)
 
+    estado_actual = (
+        viaje.estado.value
+        if isinstance(viaje.estado, EstadoViaje)
+        else viaje.estado
+    )
+    estado_nuevo = (
+        datos.estado.value
+        if isinstance(datos.estado, EstadoViaje)
+        else datos.estado
+    )
+
+    if viaje.estado in ESTADOS_TERMINALES_VIAJE:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"El viaje ya se encuentra en estado terminal ({estado_actual}) y no puede modificarse.",
+        )
+
     if datos.estado != viaje.estado and datos.estado not in TRANSICIONES_VIAJE.get(viaje.estado, set()):
-        estado_actual = (
-            viaje.estado.value
-            if isinstance(viaje.estado, EstadoViaje)
-            else viaje.estado
-        )
-        estado_nuevo = (
-            datos.estado.value
-            if isinstance(datos.estado, EstadoViaje)
-            else datos.estado
-        )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Transición de estado no permitida: {estado_actual} -> {estado_nuevo}.",
         )
 
+    campos = datos.model_dump(exclude_unset=True)
+    fecha_inicio_in = _normalizar_utc_naive(datos.fecha_hora_inicio)
+    fecha_fin_in = _normalizar_utc_naive(datos.fecha_hora_fin)
+    fecha_inicio_db = _normalizar_utc_naive(viaje.fecha_hora_inicio)
+
+    if "fecha_hora_inicio" in campos:
+        campos["fecha_hora_inicio"] = fecha_inicio_in
+    if "fecha_hora_fin" in campos:
+        campos["fecha_hora_fin"] = fecha_fin_in
+
+    fecha_inicio_ef = (
+        fecha_inicio_in if "fecha_hora_inicio" in campos else fecha_inicio_db
+    )
+    if (
+        fecha_fin_in is not None
+        and fecha_inicio_ef is not None
+        and fecha_fin_in < fecha_inicio_ef
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="La fecha de fin no puede ser anterior a la fecha de inicio del viaje.",
+        )
+
     if datos.estado == EstadoViaje.COMPLETADO:
-        if datos.fecha_hora_fin is None:
-            datos.fecha_hora_fin = datetime.now()
-        if datos.precio_final is None and viaje.oferta is not None:
-            datos.precio_final = viaje.oferta.precio_estimado
+        if campos.get("fecha_hora_fin") is None:
+            ahora_utc = _ahora_utc_naive()
+            campos["fecha_hora_fin"] = (
+                ahora_utc
+                if fecha_inicio_ef is None or ahora_utc >= fecha_inicio_ef
+                else fecha_inicio_ef
+            )
+        if campos.get("precio_final") is None and viaje.oferta is not None:
+            campos["precio_final"] = viaje.oferta.precio_estimado
 
     elif datos.estado == EstadoViaje.CANCELADO:
-        if datos.fecha_hora_fin is None:
-            datos.fecha_hora_fin = datetime.now()
-        if datos.precio_final is None:
-            datos.precio_final = Decimal("0.00")
-
-    viaje_actualizado = viaje_repository.actualizar_estado_viaje(
-        db, viaje, datos
-    )
-
-    # Si el viaje se completó y aún no tiene comisión registrada, generarla automáticamente
-    if viaje_actualizado.estado == EstadoViaje.COMPLETADO:
-        comision_existente = comision_repository.obtener_comision_por_viaje(
-            db, viaje_actualizado.id_viaje
-        )
-        config_activa = comision_repository.obtener_configuracion_activa(db)
-        if not comision_existente and config_activa:
-            comision_repository.crear_comision_viaje(
-                db=db,
-                id_viaje=viaje_actualizado.id_viaje,
-                id_configuracion=config_activa.id_configuracion,
-                porcentaje_aplicado=config_activa.porcentaje,
-                estado=EstadoComision.GENERADA,
+        if campos.get("fecha_hora_fin") is None:
+            ahora_utc = _ahora_utc_naive()
+            campos["fecha_hora_fin"] = (
+                ahora_utc
+                if fecha_inicio_ef is None or ahora_utc >= fecha_inicio_ef
+                else fecha_inicio_ef
             )
+        if campos.get("precio_final") is None:
+            campos["precio_final"] = Decimal("0.00")
 
-    return viaje_actualizado
+    try:
+        viaje_actualizado = viaje_repository.actualizar_estado_viaje(
+            db, viaje, campos, commit=False
+        )
+
+        # Si el viaje se completó y aún no tiene comisión registrada, generarla en la misma transacción
+        if viaje_actualizado.estado == EstadoViaje.COMPLETADO:
+            comision_existente = comision_repository.obtener_comision_por_viaje(
+                db, viaje_actualizado.id_viaje
+            )
+            config_activa = comision_repository.obtener_configuracion_activa(db)
+            if not comision_existente and config_activa:
+                comision_repository.crear_comision_viaje(
+                    db=db,
+                    id_viaje=viaje_actualizado.id_viaje,
+                    id_configuracion=config_activa.id_configuracion,
+                    porcentaje_aplicado=config_activa.porcentaje,
+                    estado=EstadoComision.GENERADA,
+                    commit=False,
+                )
+
+        viaje_repository.confirmar_transaccion(db, viaje_actualizado)
+        return viaje_actualizado
+    except Exception:
+        viaje_repository.revertir_transaccion(db)
+        raise

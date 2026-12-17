@@ -248,7 +248,7 @@ def test_transiciones_viaje_y_persistencia_str_en_repositorio():
     )
     datos = ViajeActualizarEstado(estado=EstadoViaje.COMPLETADO)
     actualizado = viaje_repository.actualizar_estado_viaje(
-        DummySession(), viaje_db, datos
+        DummySession(), viaje_db, datos.model_dump(exclude_unset=True)
     )
     assert type(actualizado.estado) is str
     assert actualizado.estado == "COMPLETADO"

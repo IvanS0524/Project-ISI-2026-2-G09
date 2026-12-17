@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from backend.services.s3_service import descargar_barrios_desde_s3
 from backend.database.repository import busqueda_repository, usuario_repository
 from backend.models.busqueda import Busqueda, Oferta
-from backend.models.enums import EstadoBusqueda, EstadoOferta
+from backend.models.enums import EstadoBusqueda, EstadoOferta, PlataformaSoportada
 from backend.schemas.busqueda import BusquedaCrear
 
 RUTA_BARRIOS_JSON = (
@@ -293,74 +293,87 @@ def ejecutar_busqueda_unificada(db: Session, datos: BusquedaCrear) -> Busqueda:
             detail="El usuario solicitante no existe.",
         )
 
-    # 1. Crear el registro de búsqueda en estado 'PROCESANDO'
-    busqueda = busqueda_repository.crear_busqueda(
-        db, datos, estado=EstadoBusqueda.PROCESANDO
-    )
-
     # 2. Consultar plataformas activas, conductores y vehículos en PostgreSQL
     plataformas = busqueda_repository.listar_plataformas_activas(db)
     conductores = busqueda_repository.listar_conductores(db)
     vehiculos = busqueda_repository.listar_vehiculos(db)
 
-    if not plataformas or not conductores or not vehiculos:
-        return busqueda_repository.actualizar_estado_busqueda(
-            db, busqueda, EstadoBusqueda.SIN_RESULTADOS
+    try:
+        # 1. Crear el registro de búsqueda en estado 'PROCESANDO'
+        busqueda = busqueda_repository.crear_busqueda(
+            db,
+            origen=datos.origen,
+            destino=datos.destino,
+            id_usuario=datos.id_usuario,
+            estado=EstadoBusqueda.PROCESANDO,
+            commit=False,
         )
 
-    # 3. Calcular distancia real usando coordenadas exactas o Búsqueda Binaria sobre Cartagena
-    distancia_km = obtener_distancia_trayecto_cartagena(
-        datos.origen,
-        datos.destino,
-        origen_lat=datos.origen_lat,
-        origen_lon=datos.origen_lon,
-        destino_lat=datos.destino_lat,
-        destino_lon=datos.destino_lon,
-    )
-    minutos_base = max(6, int(round(float(distancia_km) * 2.8)))
+        if not plataformas or not conductores or not vehiculos:
+            busqueda = busqueda_repository.actualizar_estado_busqueda(
+                db, busqueda, EstadoBusqueda.SIN_RESULTADOS, commit=False
+            )
+            busqueda_repository.confirmar_transaccion(db, busqueda)
+            return busqueda
 
-    # Perfiles tarifarios por proveedor en Cartagena (Tarifa base + valor por km)
-    tarifas_proveedor = {
-        "uber": {"base": 3800, "km": 1600, "delta_min": 0},
-        "didi": {"base": 3300, "km": 1450, "delta_min": 2},
-        "indrive": {"base": 3500, "km": 1500, "delta_min": -2},
-    }
-
-    for idx, plataforma in enumerate(plataformas):
-        clave_plat = plataforma.nombre.strip().lower()
-        if clave_plat not in tarifas_proveedor:
-            continue
-        config_tarifa = tarifas_proveedor[clave_plat]
-
-        # Redondear a centenas de pesos colombianos (COP) con piso realista para trayectos cortos
-        precio_bruto = max(
-            5500.0,
-            config_tarifa["base"] + (float(distancia_km) * config_tarifa["km"]),
+        # 3. Calcular distancia real usando coordenadas exactas o Búsqueda Binaria sobre Cartagena
+        distancia_km = obtener_distancia_trayecto_cartagena(
+            datos.origen,
+            datos.destino,
+            origen_lat=datos.origen_lat,
+            origen_lon=datos.origen_lon,
+            destino_lat=datos.destino_lat,
+            destino_lon=datos.destino_lon,
         )
-        precio_cop = Decimal(str(round(precio_bruto / 100.0) * 100))
-        tiempo_est = max(4, minutos_base + config_tarifa["delta_min"])
+        minutos_base = max(6, int(round(float(distancia_km) * 2.8)))
 
-        conductor = conductores[(busqueda.id_busqueda + idx) % len(conductores)]
-        vehiculo = vehiculos[(busqueda.id_busqueda + idx) % len(vehiculos)]
+        # Perfiles tarifarios por proveedor en Cartagena (Tarifa base + valor por km)
+        tarifas_proveedor = {
+            PlataformaSoportada.UBER.value: {"base": 3800, "km": 1600, "delta_min": 0},
+            PlataformaSoportada.DIDI.value: {"base": 3300, "km": 1450, "delta_min": 2},
+            PlataformaSoportada.INDRIVE.value: {"base": 3500, "km": 1500, "delta_min": -2},
+        }
 
-        busqueda_repository.crear_oferta(
-            db=db,
-            id_busqueda=busqueda.id_busqueda,
-            id_plataforma=plataforma.id_plataforma,
-            id_conductor=conductor.id_conductor,
-            id_vehiculo=vehiculo.id_vehiculo,
-            precio_estimado=precio_cop,
-            tiempo_estimado=tiempo_est,
-            distancia=distancia_km,
-            estado=EstadoOferta.DISPONIBLE,
+        for idx, plataforma in enumerate(plataformas):
+            clave_plat = plataforma.nombre.strip().lower()
+            if clave_plat not in tarifas_proveedor:
+                continue
+            config_tarifa = tarifas_proveedor[clave_plat]
+
+            # Redondear a centenas de pesos colombianos (COP) con piso realista para trayectos cortos
+            precio_bruto = max(
+                5500.0,
+                config_tarifa["base"] + (float(distancia_km) * config_tarifa["km"]),
+            )
+            precio_cop = Decimal(str(round(precio_bruto / 100.0) * 100))
+            tiempo_est = max(4, minutos_base + config_tarifa["delta_min"])
+
+            conductor = conductores[(busqueda.id_busqueda + idx) % len(conductores)]
+            vehiculo = vehiculos[(busqueda.id_busqueda + idx) % len(vehiculos)]
+
+            busqueda_repository.crear_oferta(
+                db=db,
+                id_busqueda=busqueda.id_busqueda,
+                id_plataforma=plataforma.id_plataforma,
+                id_conductor=conductor.id_conductor,
+                id_vehiculo=vehiculo.id_vehiculo,
+                precio_estimado=precio_cop,
+                tiempo_estimado=tiempo_est,
+                distancia=distancia_km,
+                estado=EstadoOferta.DISPONIBLE,
+                commit=False,
+            )
+
+        # 4. Marcar búsqueda como COMPLETADA y confirmar la transacción atómica
+        busqueda = busqueda_repository.actualizar_estado_busqueda(
+            db, busqueda, EstadoBusqueda.COMPLETADA, commit=False
         )
-
-    # 4. Marcar búsqueda como COMPLETADA y ordenar las ofertas con el algoritmo multicriterio
-    busqueda = busqueda_repository.actualizar_estado_busqueda(
-        db, busqueda, EstadoBusqueda.COMPLETADA
-    )
-    busqueda.ofertas.sort(key=_calcular_puntaje_recomendacion)
-    return busqueda
+        busqueda_repository.confirmar_transaccion(db, busqueda)
+        busqueda.ofertas.sort(key=_calcular_puntaje_recomendacion)
+        return busqueda
+    except Exception:
+        busqueda_repository.revertir_transaccion(db)
+        raise
 
 
 def obtener_busqueda_por_id(db: Session, id_busqueda: int):

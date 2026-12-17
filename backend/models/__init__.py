@@ -10,6 +10,7 @@ from backend.models.viaje import Viaje
 from backend.models.comision import Comision, ConfiguracionComision
 
 from backend.models.enums import (
+    PLATAFORMAS_SOPORTADAS,
     EstadoBusqueda,
     EstadoComision,
     EstadoConfiguracion,
@@ -17,6 +18,8 @@ from backend.models.enums import (
     EstadoPlataforma,
     EstadoUsuario,
     EstadoViaje,
+    PlataformaSoportada,
+    RolId,
 )
 
 __all__ = [
@@ -37,4 +40,7 @@ __all__ = [
     "EstadoViaje",
     "EstadoConfiguracion",
     "EstadoComision",
+    "RolId",
+    "PlataformaSoportada",
+    "PLATAFORMAS_SOPORTADAS",
 ]
