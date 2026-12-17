@@ -770,7 +770,7 @@
             <div class="row"><span class="label">Vehículo</span><span class="value" id="tVehiculo">-</span></div>
             <div class="row"><span class="label">Tiempo estimado</span><span class="value" id="tEta">-</span></div>
           </div>
-          <div class="notice" style="margin-top:10px;">El viaje en curso no se puede cancelar desde aquí. Al terminar
+          <div class="notice" style="margin-top:10px;">El viaje en curso no se puede cancelar. Al terminar
             verás el resumen y el pago.</div>
         </div>
         <div class="footer">UniX Driver · Seguimiento del recorrido</div>
@@ -863,6 +863,8 @@
             <select id="histFiltroEstado" onchange="UI.renderHistorial()">
               <option value="todos">Todos los estados</option>
               <option value="pagado">Completados y pagados</option>
+              <option value="en_curso">En curso</option>
+              <option value="pendiente">Pendientes</option>
               <option value="finalizado">Finalizados sin pagar</option>
               <option value="cancelado">Cancelados</option>
             </select>
@@ -1298,6 +1300,7 @@
               <button type="button" class="admin-chip active" data-filtro="todos" onclick="ADMIN.setFiltroUsuarios('todos')">Todos</button>
               <button type="button" class="admin-chip" data-filtro="ACTIVO" onclick="ADMIN.setFiltroUsuarios('ACTIVO')">Activos</button>
               <button type="button" class="admin-chip" data-filtro="INACTIVO" onclick="ADMIN.setFiltroUsuarios('INACTIVO')">Inactivos</button>
+              <button type="button" class="admin-chip" data-filtro="SUSPENDIDO" onclick="ADMIN.setFiltroUsuarios('SUSPENDIDO')">Suspendidos</button>
             </div>
 
             <div id="adminUsersNotice" class="notice hidden"></div>
