@@ -12,7 +12,7 @@ Bienvenido a **UniX Driver**, la aplicación que te permite comparar tarifas, ti
 - **Permiso de ubicación (GPS)** opcional, recomendado si deseas usar tu ubicación actual como punto de recogida.
 
 ### 1.2. Instalación en Android (archivo APK)
-1. Descarga el archivo instalador **`UniX-Driver.apk`** desde la sección de descarga de la web oficial o en [GitHub Releases (`IvanS0524/Project-ISI-2026-2-G09`)](https://github.com/IvanS0524/Project-ISI-2026-2-G09/releases/latest/download/UniX-Driver.apk).
+1. Ingresa a la sección de descargas de la web oficial o a [GitHub Releases (`IvanS0524/Project-ISI-2026-2-G09`)](https://github.com/IvanS0524/Project-ISI-2026-2-G09/releases) y descarga el activo **`UniX-Driver.apk`** correspondiente a la última versión publicada.
 2. Toca el archivo desde el administrador de archivos o notificaciones.
 3. Si Android solicita autorización para instalar aplicaciones de fuentes externas, activa la opción **"Permitir desde esta fuente"** para tu navegador o gestor de archivos.
 4. Presiona **Instalar** y luego **Abrir** para iniciar **UniX Driver**.

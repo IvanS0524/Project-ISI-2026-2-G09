@@ -117,6 +117,7 @@ def test_http_health_y_raiz(http_client: TestClient):
     """Valida GET / y GET /health sobre TestClient HTTP real."""
     resp_root = http_client.get("/")
     assert resp_root.status_code == 200
+    assert resp_root.json()["sistema"] == "UniX Driver API"
     assert resp_root.json()["estado"] == "OPERATIVO"
 
     resp_health = http_client.get("/health")

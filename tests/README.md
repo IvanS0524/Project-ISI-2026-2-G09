@@ -10,7 +10,7 @@ Esta carpeta contiene la suite de pruebas automatizadas del backend de **UniX Dr
 tests/
 ├── test_backend_aws.py   # Pruebas unitarias de negocio/lugares/AWS S3-RDS y recuperación (13 pruebas)
 ├── test_backend.py       # Pruebas de seguridad JWT/bcrypt/Google OAuth/CORS, fechas UTC y estados (18 pruebas)
-├── test_enums.py         # Validación de los 7 Enum de dominio y esquemas Pydantic (6 pruebas)
+├── test_enums.py         # Validación de los 9 Enum de dominio y esquemas Pydantic (6 pruebas)
 ├── test_http_api.py      # Pruebas HTTP E2E con FastAPI TestClient sobre SQLite en memoria (3 pruebas)
 └── README.md             # Documentación y guía de ejecución de pruebas
 ```
@@ -29,7 +29,7 @@ tests/
    - `GET /health`, comparación de fechas UTC *naive* vs *aware*, inmutabilidad de viajes terminales (`409 Conflict`) y `monto_calculado = 0.00` en comisiones `ANULADA`.
    - Emisión y validación de JWT (`HS256`), hashing `bcrypt`, rechazo del antiguo hash simulado, migración transparente desde SHA-256, registro sin escalada de rol, Google OAuth 2.0 estricto y respuestas genéricas anti-enumeración en recuperación.
 3. **`test_enums.py` (6 pruebas):**
-   - Consistencia de `EstadoUsuario`, `EstadoPlataforma`, `EstadoBusqueda`, `EstadoOferta`, `EstadoViaje`, `EstadoConfiguracion`, `EstadoComision`, `RolId` y `TipoVehiculo` con esquemas Pydantic v2.
+   - Consistencia de los **9 Enum de dominio** (`EstadoUsuario`, `EstadoPlataforma`, `EstadoBusqueda`, `EstadoOferta`, `EstadoViaje`, `EstadoConfiguracion`, `EstadoComision`, `RolId` y `TipoVehiculo`) con esquemas Pydantic v2.
 4. **`test_http_api.py` (3 pruebas HTTP reales con `TestClient`):**
    - Ciclo completo de registro, login JWT, acceso autenticado, bloqueo `401`/`403` (RBAC e IDOR), búsquedas `CARRO`/`MOTO`, ciclo de viaje hasta `COMPLETADO` con comisión y endpoints administrativos.
 
