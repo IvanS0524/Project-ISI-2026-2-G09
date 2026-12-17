@@ -13,7 +13,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.database.base import Base
-from backend.models.enums import EstadoViaje
+from backend.models.enums import EstadoComision, EstadoViaje
 
 
 class Viaje(Base):
@@ -57,5 +57,36 @@ class Viaje(Base):
         unique=True,
     )
 
-    # Relación 1:1 con la Oferta seleccionada
+    # Relación 1:1 con la Oferta seleccionada y con su Comisión histórica
     oferta: Mapped["Oferta"] = relationship("Oferta")
+    comision: Mapped[Optional["Comision"]] = relationship(
+        "Comision", back_populates="viaje", uselist=False
+    )
+
+    @property
+    def comision_porcentaje(self) -> Optional[Decimal]:
+        """Retorna el porcentaje histórico aplicado al viaje, si existe comisión."""
+        if self.comision is None:
+            return None
+        return self.comision.porcentaje_aplicado
+
+    @property
+    def comision_estado(self) -> Optional[str]:
+        """Retorna el estado de la comisión asociada al viaje."""
+        if self.comision is None:
+            return None
+        return self.comision.estado
+
+    @property
+    def comision_monto(self) -> Decimal:
+        """Retorna el monto histórico de comisión del viaje (0.00 si no existe o está ANULADA)."""
+        if self.comision is None:
+            return Decimal("0.00")
+        estado_com = (
+            self.comision.estado.value
+            if isinstance(self.comision.estado, EstadoComision)
+            else str(self.comision.estado or "").upper()
+        )
+        if estado_com == EstadoComision.ANULADA.value:
+            return Decimal("0.00")
+        return self.comision.calcular_comision(self.precio_final)

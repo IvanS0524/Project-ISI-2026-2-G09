@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from backend.models.enums import EstadoUsuario, RolId
 
 _EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+MAX_CONTRASENA_BYTES = 72
 
 
 def _validar_correo(valor: str) -> str:
@@ -15,6 +16,15 @@ def _validar_correo(valor: str) -> str:
     if not _EMAIL_REGEX.match(limpio):
         raise ValueError("El formato del correo electrónico no es válido.")
     return limpio
+
+
+def _validar_contrasena_bcrypt(valor: str) -> str:
+    """Rechaza contraseñas cuya codificación UTF-8 exceda el límite de 72 bytes de bcrypt."""
+    if len(valor.encode("utf-8")) > MAX_CONTRASENA_BYTES:
+        raise ValueError(
+            "La contraseña no puede superar los 72 bytes en formato UTF-8."
+        )
+    return valor
 
 
 class RolRespuesta(BaseModel):
@@ -49,7 +59,12 @@ class UsuarioBase(BaseModel):
 class UsuarioCrear(UsuarioBase):
     """Esquema de entrada para registrar un nuevo usuario pasajero (DSS01P)."""
 
-    contrasena: str = Field(..., min_length=6, max_length=255)
+    contrasena: str = Field(..., min_length=6, max_length=MAX_CONTRASENA_BYTES)
+
+    @field_validator("contrasena")
+    @classmethod
+    def validar_contrasena_bytes(cls, v: str) -> str:
+        return _validar_contrasena_bcrypt(v)
 
 
 class UsuarioLogin(BaseModel):
@@ -104,12 +119,17 @@ class RecuperacionConfirmar(BaseModel):
 
     correo: str = Field(..., min_length=5, max_length=150)
     codigo: str = Field(..., min_length=6, max_length=6)
-    nueva_contrasena: str = Field(..., min_length=6, max_length=100)
+    nueva_contrasena: str = Field(..., min_length=6, max_length=MAX_CONTRASENA_BYTES)
 
     @field_validator("correo")
     @classmethod
     def validar_correo(cls, v: str) -> str:
         return _validar_correo(v)
+
+    @field_validator("nueva_contrasena")
+    @classmethod
+    def validar_nueva_contrasena_bytes(cls, v: str) -> str:
+        return _validar_contrasena_bcrypt(v)
 
 
 class UsuarioRespuesta(UsuarioBase):

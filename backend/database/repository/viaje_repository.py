@@ -15,6 +15,7 @@ def _opciones_viaje():
         joinedload(Viaje.oferta).joinedload(Oferta.conductor),
         joinedload(Viaje.oferta).joinedload(Oferta.vehiculo),
         joinedload(Viaje.oferta).joinedload(Oferta.busqueda),
+        joinedload(Viaje.comision),
     )
 
 
