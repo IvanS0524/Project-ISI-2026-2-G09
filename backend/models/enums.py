@@ -59,6 +59,11 @@ class PlataformaSoportada(str, Enum):
     INDRIVE = "indrive"
 
 
+class TipoVehiculo(str, Enum):
+    CARRO = "CARRO"
+    MOTO = "MOTO"
+
+
 PLATAFORMAS_SOPORTADAS: tuple[str, ...] = tuple(
     plataforma.value for plataforma in PlataformaSoportada
 )
@@ -74,5 +79,6 @@ __all__ = [
     "EstadoComision",
     "RolId",
     "PlataformaSoportada",
+    "TipoVehiculo",
     "PLATAFORMAS_SOPORTADAS",
 ]

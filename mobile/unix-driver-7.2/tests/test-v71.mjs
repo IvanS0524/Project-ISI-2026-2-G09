@@ -102,18 +102,19 @@ w.fetch = async (url, opts = {}) => {
     return { ok: true, status: 200, json: async () => ({ id_usuario: usr.id_usuario, nombre: usr.nombre, correo: usr.correo, id_rol: usr.id_rol, estado: usr.estado }) };
   }
   if (u.endsWith('/busquedas/')) {
+    const ofertas_body = {
+      id_busqueda: 101,
+      ofertas: [
+        { id_oferta: 501, precio_estimado: 14000, tiempo_estimado: 4, eta_llegada: 5, plataforma: { nombre: 'Uber' }, conductor: { nombre: 'Carlos Mendoza', calificacion: 4.9 }, vehiculo: { marca: 'Renault', modelo: 'Logan', placa: 'CTG-123', tipo: 'Economico' } },
+        { id_oferta: 502, precio_estimado: 13500, tiempo_estimado: 5, eta_llegada: 4, plataforma: { nombre: 'DiDi' }, conductor: { nombre: 'Andrés Morales', calificacion: 4.8 }, vehiculo: { marca: 'Chevrolet', modelo: 'Spark', placa: 'CTG-456', tipo: 'Economico' } },
+        { id_oferta: 503, precio_estimado: 13000, tiempo_estimado: 6, eta_llegada: 6, plataforma: { nombre: 'inDrive' }, conductor: { nombre: 'Luis Herrera', calificacion: 4.7 }, vehiculo: { marca: 'Kia', modelo: 'Picanto', placa: 'CTG-789', tipo: 'Economico' } }
+      ]
+    };
     try { ultimoPayloadBusqueda = JSON.parse(opts.body || '{}'); } catch (_) { ultimoPayloadBusqueda = null; }
     return {
       ok: true,
       status: 200,
-      json: async () => ({
-        id_busqueda: 101,
-        ofertas: [
-          { id_oferta: 501, precio_estimado: 14000, tiempo_estimado: 4, plataforma: { nombre: 'Uber' }, conductor: { nombre: 'Carlos Mendoza', calificacion: 4.9 }, vehiculo: { marca: 'Renault', modelo: 'Logan', placa: 'CTG-123' } },
-          { id_oferta: 502, precio_estimado: 13500, tiempo_estimado: 5, plataforma: { nombre: 'DiDi' }, conductor: { nombre: 'Andrés Morales', calificacion: 4.8 }, vehiculo: { marca: 'Chevrolet', modelo: 'Spark', placa: 'CTG-456' } },
-          { id_oferta: 503, precio_estimado: 13000, tiempo_estimado: 6, plataforma: { nombre: 'inDrive' }, conductor: { nombre: 'Luis Herrera', calificacion: 4.7 }, vehiculo: { marca: 'Kia', modelo: 'Picanto', placa: 'CTG-789' } }
-        ]
-      })
+      json: async () => ofertas_body
     };
   }
   if (u.endsWith('/viajes/solicitar')) {
@@ -179,7 +180,8 @@ t('contraseñas distintas → error', /no coinciden/i.test($('regNotice').textCo
 $('rPass2').value = 'secreta1';
 click($('regBtn')); await new Promise(r => setTimeout(r, 120));
 t('registro válido → cuenta creada', /Cuenta creada/i.test($('regNotice').textContent), $('regNotice').textContent.trim().slice(0,70));
-t('cuenta persistida', JSON.parse(w.localStorage.getItem('unixdriver.users.v2') || '[]').some(u => u.email === 'ana@correo.com'));
+t('cuenta persistida en backend sin guardar hashes en localStorage (K_USERS eliminado)',
+  dbUsuarios.has('ana@correo.com') && w.localStorage.getItem('unixdriver.users.v2') === null);
 click($('regBtn')); await new Promise(r => setTimeout(r, 120));
 t('correo repetido → error claro', /Ya existe/i.test($('regNotice').textContent), $('regNotice').textContent.trim().slice(0,60));
 $('rEmail').value = 'sin-arroba'; $('rPass2').value = 'secreta1';
@@ -356,27 +358,32 @@ t('ordenarOfertasPorRecomendacion prioriza mejor puntaje y etiqueta RECOMENDADA 
   !/RECOMENDADA/.test(ofertas[1].textContent) &&
   ofertasEstado[0].plataforma === 'DiDi' &&
   ordenMulticriterio[0].nombre === 'B' && ordenMulticriterio[1].nombre === 'C');
-t('POST /busquedas/ envía coordenadas exactas de origen y destino',
+t('POST /busquedas/ envía coordenadas exactas y tipo_vehiculo ("CARRO")',
   !!ultimoPayloadBusqueda &&
+  ultimoPayloadBusqueda.tipo_vehiculo === 'CARRO' &&
   typeof ultimoPayloadBusqueda.origen_lat === 'number' && typeof ultimoPayloadBusqueda.origen_lon === 'number' &&
   typeof ultimoPayloadBusqueda.destino_lat === 'number' && typeof ultimoPayloadBusqueda.destino_lon === 'number');
 w.eval("UI.goToScreen(1)"); await new Promise(r => setTimeout(r, 80));
 t('volver atrás desde ofertas funciona', $('screen1').classList.contains('active'));
 const fetchOriginal = w.fetch;
+let payloadMoto = null;
 w.fetch = async (url, opts) => {
   if (String(url).endsWith('/busquedas/')) {
-    return { ok: true, status: 200, json: async () => ({ id_busqueda: 202, ofertas: [{ id_oferta: 601, precio_estimado: 6000, tiempo_estimado: 4, plataforma: { nombre: 'DiDi' }, conductor: { nombre: 'Luis', calificacion: 4.8 }, vehiculo: { marca: 'TVS', modelo: 'Raider', placa: 'CTG-222' } }] }) };
+    try { payloadMoto = JSON.parse((opts && opts.body) || '{}'); } catch (_) { payloadMoto = null; }
+    return { ok: true, status: 200, json: async () => ({ id_busqueda: 202, ofertas: [{ id_oferta: 601, precio_estimado: 2700, tiempo_estimado: 4, eta_llegada: 4, plataforma: { nombre: 'DiDi' }, conductor: { nombre: 'Luis', calificacion: 4.8 }, vehiculo: { marca: 'TVS', modelo: 'Raider', placa: 'CTG-222', tipo: 'Moto' } }] }) };
   }
   return fetchOriginal(url, opts);
 };
 w.eval("FLOW.seleccionarVehiculo('moto'); tripActual().estado = ESTADOS.BUSCANDO;");
 await w.eval('FLOW.mostrarOfertas()');
 const ofertaMotoCorta = w.eval('tripActual().ofertas[0]');
-t('mostrarOfertas aplica tarifa proporcional en moto para trayecto corto (< $5.000 y >= $2.500)',
-  !!ofertaMotoCorta && ofertaMotoCorta.precio === 2700, 'precio=' + (ofertaMotoCorta && ofertaMotoCorta.precio));
+t('mostrarOfertas envía tipo_vehiculo="MOTO" y usa precio_estimado y eta_llegada del backend sin multiplicar por 0.45',
+  !!payloadMoto && payloadMoto.tipo_vehiculo === 'MOTO' &&
+  !!ofertaMotoCorta && ofertaMotoCorta.precio === 2700 && ofertaMotoCorta.etaMin === 4,
+  'precio=' + (ofertaMotoCorta && ofertaMotoCorta.precio));
 w.fetch = fetchOriginal;
 w.eval('tripActual().estado = ESTADOS.INICIAL;');
-// Autocompletado híbrido automático (500ms debounce sin mención a IA)
+// Autocompletado híbrido automático (umbral >= 3 sin mención a IA)
 w.eval('PICKER.abrir()'); $('pickerInput').value = 'zapatos viejos xq9'; w.eval('PICKER.filtrar()');
 t('autocompletado híbrido muestra estado discreto "Buscando en Cartagena..." sin mencionar IA',
   /Buscando en Cartagena\.\.\./.test($('pickerList').textContent) && !/IA|Gemini|API/i.test($('pickerList').textContent));
@@ -388,15 +395,19 @@ if (itemRem) { click(itemRem); await new Promise(r => setTimeout(r, 200)); }
 const destSel = w.eval('tripActual().destino');
 t('seleccionar lugar resuelto guarda coordenadas exactas en trip.destino',
   !!destSel && destSel.nombre === 'Monumento Zapatos Viejos' && destSel.lat === 10.4222 && destSel.lon === -75.5378);
-w.eval('ORIGEN_UI.abrir()'); $('origenInput').value = 'zapatos viejos xq9'; w.eval("ORIGEN_UI.pintarSugerencias('zapatos viejos xq9')");
+w.eval('ORIGEN_UI.abrir()'); $('origenInput').value = 'zq9'; w.eval("ORIGEN_UI.pintarSugerencias('zq9')");
 await new Promise(r => setTimeout(r, 650));
 const oriRem = d.querySelector('#origenList .origen-item');
-t('autocompletado híbrido en Origen resuelve lugar y guarda coordenadas exactas',
+t('autocompletado híbrido en Origen dispara con 3 caracteres y guarda coordenadas exactas',
   !!oriRem && /Monumento Zapatos Viejos/.test(oriRem.textContent));
 if (oriRem) { click(oriRem); await new Promise(r => setTimeout(r, 200)); }
 const oriSel = w.eval('tripActual().origen');
 t('origen seleccionado conserva coordenadas exactas',
   !!oriSel && oriSel.nombre === 'Monumento Zapatos Viejos' && oriSel.lat === 10.4222 && oriSel.lon === -75.5378);
+$('origenInput').value = 'Monument';
+await w.eval('ORIGEN_UI.buscarDireccion()');
+t('ORIGEN_UI.buscarDireccion consulta /busquedas/resolver-lugar prioritariamente',
+  /Monumento Zapatos Viejos/.test($('origenList').textContent));
 t('errores JS: ' + errs.length, errs.length === 0, errs.slice(0,2).join(' | '));
 
 console.log(`\nTOTAL ${pass}/${pass + fail} PASS`);

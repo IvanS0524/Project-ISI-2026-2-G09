@@ -378,9 +378,22 @@ const AUTH_UI = (() => {
     UI.goToScreen(0, true);
   }
 
-  function borrarCuenta() {
-    if (window.confirm && !window.confirm('¿Eliminar tu cuenta y los datos de sesión en este dispositivo? El historial de viajes se conserva.')) return;
-    AUTH.eliminarCuenta();
+  async function borrarCuenta() {
+    if (window.confirm && !window.confirm('¿Desactivar tu cuenta y cerrar la sesión en este dispositivo?')) return;
+    const btn = document.getElementById('btnDeleteAccount');
+    if (btn) btn.disabled = true;
+    let res = { ok: false, error: 'No se pudo eliminar tu cuenta.' };
+    try {
+      res = await AUTH.eliminarCuenta();
+    } catch (err) {
+      res = { ok: false, error: (err && err.message) || 'No se pudo eliminar tu cuenta.' };
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+    if (!res || !res.ok) {
+      set('perfilNotice', (res && res.error) || 'No se pudo inactivar tu cuenta. Verifica tu conexión.', 'error');
+      return;
+    }
     if (typeof ADMIN !== 'undefined' && typeof ADMIN.ocultar === 'function') {
       ADMIN.ocultar();
     }
@@ -393,6 +406,7 @@ const AUTH_UI = (() => {
     UI.actualizarBadgeUsuario();
     tab('login');
     UI.goToScreen(0, true);
+    set('authNotice', 'Tu cuenta ha sido desactivada correctamente.', 'success');
   }
 
   return { tab, ingresar, registrar, solicitarCodigo, cambiarConCodigo, google, inicializarGoogle, manejarCredencialGoogle, entrarInvitado, salir, borrarCuenta, eliminarCuenta: borrarCuenta, entrar, togglePass };
@@ -416,10 +430,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   try { n = await cargarDestinos(); } catch (e) { console.warn('Destinos:', e); }
   try { UI.renderFrecuentes(); } catch (_) { }
 
-  // 2) Reloj
-  try { UI.reloj(); setInterval(UI.reloj, 30000); } catch (_) { }
-
-  // 3) Pestañas de autenticación y Google Identity Services
+  // 2) Pestañas de autenticación y Google Identity Services
   try { AUTH_UI.tab('login'); } catch (_) { }
   try {
     if (!AUTH_UI.inicializarGoogle() && window.UNIX_GOOGLE_CLIENT_ID) {

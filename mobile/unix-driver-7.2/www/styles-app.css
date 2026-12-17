@@ -3,6 +3,11 @@
    Se carga después de styles.css y styles-v2.css
    ============================================================ */
 
+:root {
+  --ink: var(--text, #0b1a2e);
+  --muted2: var(--muted, #5b6f88);
+}
+
 html, body { height: 100%; }
 
 body {
@@ -1413,7 +1418,6 @@ body.on-login .phone-frame {
   background: rgba(15, 23, 42, 0.55) !important;
 }
 
-#authModal,
 #cancelOverlay {
   position: fixed !important;
   inset: 0 !important;
@@ -1426,7 +1430,6 @@ body.on-login .phone-frame {
 }
 
 #cuentaOverlay.hidden,
-#authModal.hidden,
 #cancelOverlay.hidden,
 .overlay.hidden {
   display: none !important;

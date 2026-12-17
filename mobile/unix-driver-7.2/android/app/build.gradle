@@ -22,7 +22,7 @@ android {
     def keystoreProps = new Properties()
     def keystoreFile = rootProject.file("keystore.properties")
     def hayFirma = keystoreFile.exists()
-    if (hayFirma) { keystoreProps.load(new FileInputStream(keystoreFile)) }
+    if (hayFirma) { keystoreFile.withInputStream { keystoreProps.load(it) } }
 
     signingConfigs {
         if (hayFirma) {
@@ -39,7 +39,7 @@ android {
             minifyEnabled false
             shrinkResources false
             signingConfig hayFirma ? signingConfigs.release : null
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         debug {
             // la llave de depuración la genera Gradle automáticamente

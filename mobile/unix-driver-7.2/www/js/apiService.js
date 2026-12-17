@@ -249,11 +249,17 @@
     },
 
     // 5. Realizar búsqueda unificada y comparar ofertas Uber, DiDi e inDrive (DSS04P -> POST /busquedas/)
-    async buscarOfertas(origen, destino, idUsuario = 1, coords = null) {
+    async buscarOfertas(origen, destino, idUsuario, coords = null, tipoVehiculo = 'CARRO') {
+      const idUsr = Number(idUsuario);
+      if (!Number.isFinite(idUsr) || idUsr <= 0) {
+        throw new Error('Debes iniciar sesión para buscar ofertas.');
+      }
+      const tipoNorm = String(tipoVehiculo || 'CARRO').trim().toUpperCase() === 'MOTO' ? 'MOTO' : 'CARRO';
       const body = {
         origen: String(origen || '').trim(),
         destino: String(destino || '').trim(),
-        id_usuario: Number(idUsuario) || 1
+        id_usuario: idUsr,
+        tipo_vehiculo: tipoNorm
       };
       if (coords && typeof coords === 'object') {
         const esNum = v => v != null && v !== '' && Number.isFinite(Number(v));

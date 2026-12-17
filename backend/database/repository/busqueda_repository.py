@@ -16,6 +16,7 @@ from backend.models.enums import (
     EstadoBusqueda,
     EstadoOferta,
     EstadoPlataforma,
+    TipoVehiculo,
 )
 
 
@@ -45,9 +46,36 @@ def listar_conductores(db: Session) -> list[Conductor]:
     return db.query(Conductor).order_by(Conductor.id_conductor.asc()).all()
 
 
-def listar_vehiculos(db: Session) -> list[Vehiculo]:
-    """Obtiene los vehículos registrados en la base de datos."""
-    return db.query(Vehiculo).order_by(Vehiculo.id_vehiculo.asc()).all()
+def filtrar_vehiculos_por_tipo(
+    vehiculos: list[Vehiculo], tipo_vehiculo: Optional[TipoVehiculo | str] = None
+) -> list[Vehiculo]:
+    """Filtra vehículos por tipo (MOTO/CARRO) con respaldo seguro si no hay coincidencias."""
+    if tipo_vehiculo is None or not vehiculos:
+        return vehiculos
+
+    tipo_norm = (
+        tipo_vehiculo.value
+        if isinstance(tipo_vehiculo, TipoVehiculo)
+        else str(tipo_vehiculo).strip().upper()
+    )
+    if tipo_norm == TipoVehiculo.MOTO.value:
+        filtrados = [v for v in vehiculos if "moto" in str(getattr(v, "tipo", "") or "").lower()]
+    elif tipo_norm == TipoVehiculo.CARRO.value:
+        filtrados = [
+            v for v in vehiculos if "moto" not in str(getattr(v, "tipo", "") or "").lower()
+        ]
+    else:
+        filtrados = []
+
+    return filtrados if filtrados else vehiculos
+
+
+def listar_vehiculos(
+    db: Session, tipo_vehiculo: Optional[TipoVehiculo | str] = None
+) -> list[Vehiculo]:
+    """Obtiene los vehículos registrados filtrando por tipo (MOTO/CARRO) con respaldo seguro."""
+    vehiculos = db.query(Vehiculo).order_by(Vehiculo.id_vehiculo.asc()).all()
+    return filtrar_vehiculos_por_tipo(vehiculos, tipo_vehiculo)
 
 
 def crear_busqueda(

@@ -2,9 +2,14 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from backend.models.enums import EstadoBusqueda, EstadoOferta, EstadoPlataforma
+from backend.models.enums import (
+    EstadoBusqueda,
+    EstadoOferta,
+    EstadoPlataforma,
+    TipoVehiculo,
+)
 
 
 class PlataformaRespuesta(BaseModel):
@@ -58,6 +63,7 @@ class OfertaRespuesta(BaseModel):
     id_oferta: int
     precio_estimado: Decimal
     tiempo_estimado: int
+    eta_llegada: Optional[int] = None
     distancia: Decimal
     fecha_hora_respuesta: datetime
     estado: EstadoOferta
@@ -86,10 +92,23 @@ class BusquedaCrear(BaseModel):
         examples=["Centro Histórico - Torre del Reloj"],
     )
     id_usuario: int = Field(..., gt=0, examples=[1])
+    tipo_vehiculo: TipoVehiculo = Field(
+        default=TipoVehiculo.CARRO,
+        examples=["CARRO", "MOTO"],
+    )
     origen_lat: Optional[float] = Field(default=None, ge=-90, le=90)
     origen_lon: Optional[float] = Field(default=None, ge=-180, le=180)
     destino_lat: Optional[float] = Field(default=None, ge=-90, le=90)
     destino_lon: Optional[float] = Field(default=None, ge=-180, le=180)
+
+    @field_validator("tipo_vehiculo", mode="before")
+    @classmethod
+    def normalizar_tipo_vehiculo(cls, valor: object) -> object:
+        if valor is None or (isinstance(valor, str) and not valor.strip()):
+            return TipoVehiculo.CARRO
+        if isinstance(valor, str):
+            return valor.strip().upper()
+        return valor
 
 
 class BusquedaRespuesta(BaseModel):

@@ -12,7 +12,12 @@ from sqlalchemy.orm import Session
 from backend.services.s3_service import descargar_barrios_desde_s3
 from backend.database.repository import busqueda_repository, usuario_repository
 from backend.models.busqueda import Busqueda, Oferta
-from backend.models.enums import EstadoBusqueda, EstadoOferta, PlataformaSoportada
+from backend.models.enums import (
+    EstadoBusqueda,
+    EstadoOferta,
+    PlataformaSoportada,
+    TipoVehiculo,
+)
 from backend.schemas.busqueda import BusquedaCrear
 
 RUTA_BARRIOS_JSON = (
@@ -259,26 +264,95 @@ def obtener_distancia_trayecto_cartagena(
     return Decimal(str(round(3.5 + (semilla / 10.0), 2)))
 
 
+def _calcular_eta_llegada(
+    clave_plat: str, tiempo_estimado: int, idx: int = 0
+) -> int:
+    """Calcula un tiempo realista de llegada del conductor (3-7 min) coherente con la app móvil."""
+    clave = str(clave_plat or "").strip().lower()
+    if PlataformaSoportada.DIDI.value in clave:
+        base = 4
+    elif PlataformaSoportada.INDRIVE.value in clave:
+        base = 6
+    else:
+        base = 5
+    seed = int(round(float(tiempo_estimado or 0))) + max(0, int(idx))
+    delta = (seed % 3) - 1
+    return max(3, min(7, base + delta))
+
+
+def _adjuntar_eta_y_ordenar_ofertas(ofertas: list[Oferta]) -> list[Oferta]:
+    """
+    Asigna `eta_llegada` (3-7 min) si falta y ordena las ofertas con normalización min-max:
+    Precio (50%), ETA de llegada (35%) y Calificación del conductor (15%).
+    """
+    if not ofertas:
+        return ofertas
+
+    for idx, oferta in enumerate(ofertas):
+        if getattr(oferta, "eta_llegada", None) is None:
+            nombre_plat = (
+                oferta.plataforma.nombre
+                if getattr(oferta, "plataforma", None) and getattr(oferta.plataforma, "nombre", None)
+                else PlataformaSoportada.UBER.value
+            )
+            oferta.eta_llegada = _calcular_eta_llegada(
+                nombre_plat, int(getattr(oferta, "tiempo_estimado", 0) or 0), idx
+            )
+
+    if len(ofertas) <= 1:
+        return ofertas
+
+    precios = [float(o.precio_estimado) for o in ofertas]
+    etas = [float(getattr(o, "eta_llegada", None) or o.tiempo_estimado or 0) for o in ofertas]
+    ratings = [
+        float(o.conductor.calificacion)
+        if getattr(o, "conductor", None) and getattr(o.conductor, "calificacion", None) is not None
+        else 4.5
+        for o in ofertas
+    ]
+
+    min_p, max_p = min(precios), max(precios)
+    min_e, max_e = min(etas), max(etas)
+    min_r, max_r = min(ratings), max(ratings)
+
+    def _clave_orden(oferta: Oferta) -> tuple[float, float, float, float]:
+        p = float(oferta.precio_estimado)
+        e = float(getattr(oferta, "eta_llegada", None) or oferta.tiempo_estimado or 0)
+        r = (
+            float(oferta.conductor.calificacion)
+            if getattr(oferta, "conductor", None) and getattr(oferta.conductor, "calificacion", None) is not None
+            else 4.5
+        )
+        score_p = 1.0 if max_p == min_p else (max_p - p) / (max_p - min_p)
+        score_e = 1.0 if max_e == min_e else (max_e - e) / (max_e - min_e)
+        score_r = 1.0 if max_r == min_r else (r - min_r) / (max_r - min_r)
+        puntaje = (score_p * 0.50) + (score_e * 0.35) + (score_r * 0.15)
+        return (-round(puntaje, 12), p, e, -r)
+
+    ofertas.sort(key=_clave_orden)
+    return ofertas
+
+
 def _calcular_puntaje_recomendacion(oferta: Oferta) -> float:
     """
-    Algoritmo multicriterio para ordenar las ofertas de mejor a peor opción:
-    Pondera Precio (50%), Tiempo de espera/viaje (30%) y Calificación del conductor (20%).
+    Algoritmo multicriterio para ordenar una oferta individual:
+    Pondera Precio (50%), ETA de llegada (35%) y Calificación del conductor (15%).
     """
     precio = float(oferta.precio_estimado)
-    tiempo = float(oferta.tiempo_estimado)
+    eta = float(getattr(oferta, "eta_llegada", None) or oferta.tiempo_estimado or 0)
     calificacion = (
         float(oferta.conductor.calificacion)
         if oferta.conductor and oferta.conductor.calificacion
         else 4.5
     )
     # Menor puntaje = mejor relación costo/tiempo/calidad
-    return (precio * 0.50) + (tiempo * 350.0 * 0.30) - (calificacion * 1200.0 * 0.20)
+    return (precio * 0.50) + (eta * 500.0 * 0.35) - (calificacion * 1200.0 * 0.15)
 
 
 def ejecutar_busqueda_unificada(db: Session, datos: BusquedaCrear) -> Busqueda:
     """
     Caso de Uso DSS04P: Realiza la búsqueda unificada en Cartagena, calcula tarifas
-    según coordenadas oficiales (X, Y), persiste las ofertas y las ordena por recomendación.
+    según coordenadas oficiales (X, Y) y tipo_vehiculo, persiste las ofertas y las ordena.
     """
     if datos.origen.strip().lower() == datos.destino.strip().lower():
         raise HTTPException(
@@ -296,7 +370,12 @@ def ejecutar_busqueda_unificada(db: Session, datos: BusquedaCrear) -> Busqueda:
     # 2. Consultar plataformas activas, conductores y vehículos en PostgreSQL
     plataformas = busqueda_repository.listar_plataformas_activas(db)
     conductores = busqueda_repository.listar_conductores(db)
-    vehiculos = busqueda_repository.listar_vehiculos(db)
+    try:
+        vehiculos = busqueda_repository.listar_vehiculos(db, tipo_vehiculo=datos.tipo_vehiculo)
+    except TypeError:
+        vehiculos = busqueda_repository.filtrar_vehiculos_por_tipo(
+            busqueda_repository.listar_vehiculos(db), datos.tipo_vehiculo
+        )
 
     try:
         # 1. Crear el registro de búsqueda en estado 'PROCESANDO'
@@ -333,6 +412,7 @@ def ejecutar_busqueda_unificada(db: Session, datos: BusquedaCrear) -> Busqueda:
             PlataformaSoportada.DIDI.value: {"base": 3300, "km": 1450, "delta_min": 2},
             PlataformaSoportada.INDRIVE.value: {"base": 3500, "km": 1500, "delta_min": -2},
         }
+        es_moto = datos.tipo_vehiculo == TipoVehiculo.MOTO
 
         for idx, plataforma in enumerate(plataformas):
             clave_plat = plataforma.nombre.strip().lower()
@@ -340,12 +420,17 @@ def ejecutar_busqueda_unificada(db: Session, datos: BusquedaCrear) -> Busqueda:
                 continue
             config_tarifa = tarifas_proveedor[clave_plat]
 
-            # Redondear a centenas de pesos colombianos (COP) con piso realista para trayectos cortos
-            precio_bruto = max(
+            # Redondear a centenas de pesos colombianos (COP) con pisos realistas por tipo de vehículo
+            precio_carro = max(
                 5500.0,
                 config_tarifa["base"] + (float(distancia_km) * config_tarifa["km"]),
             )
-            precio_cop = Decimal(str(round(precio_bruto / 100.0) * 100))
+            precio_carro_cop = round(precio_carro / 100.0) * 100
+            if es_moto:
+                precio_moto_cop = max(2500, round((precio_carro_cop * 0.45) / 100.0) * 100)
+                precio_cop = Decimal(str(int(precio_moto_cop)))
+            else:
+                precio_cop = Decimal(str(int(precio_carro_cop)))
             tiempo_est = max(4, minutos_base + config_tarifa["delta_min"])
 
             conductor = conductores[(busqueda.id_busqueda + idx) % len(conductores)]
@@ -369,7 +454,7 @@ def ejecutar_busqueda_unificada(db: Session, datos: BusquedaCrear) -> Busqueda:
             db, busqueda, EstadoBusqueda.COMPLETADA, commit=False
         )
         busqueda_repository.confirmar_transaccion(db, busqueda)
-        busqueda.ofertas.sort(key=_calcular_puntaje_recomendacion)
+        _adjuntar_eta_y_ordenar_ofertas(busqueda.ofertas)
         return busqueda
     except Exception:
         busqueda_repository.revertir_transaccion(db)
@@ -384,5 +469,5 @@ def obtener_busqueda_por_id(db: Session, id_busqueda: int):
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"La búsqueda con id {id_busqueda} no existe.",
         )
-    busqueda.ofertas.sort(key=_calcular_puntaje_recomendacion)
+    _adjuntar_eta_y_ordenar_ofertas(busqueda.ofertas)
     return busqueda
