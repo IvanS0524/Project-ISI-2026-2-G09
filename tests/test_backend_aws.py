@@ -1,7 +1,7 @@
 import json
 import os
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import pytest
 from fastapi import HTTPException
@@ -166,7 +166,11 @@ def test_tarifas_trayecto_corto_backend_realistas(monkeypatch):
     vehiculos_fake = [SimpleNamespace(id_vehiculo=1, marca="Renault", modelo="Logan", placa="CTG-100", tipo="carro")]
 
     monkeypatch.setattr(busqueda_service.usuario_repository, "obtener_por_id", lambda db, uid: SimpleNamespace(id_usuario=uid))
-    monkeypatch.setattr(busqueda_service.busqueda_repository, "crear_busqueda", lambda db, datos, estado=EstadoBusqueda.PROCESANDO.value: busqueda_fake)
+    monkeypatch.setattr(
+        busqueda_service.busqueda_repository,
+        "crear_busqueda",
+        lambda db, *, origen, destino, id_usuario, estado=EstadoBusqueda.PROCESANDO.value, commit=True: busqueda_fake,
+    )
     monkeypatch.setattr(busqueda_service.busqueda_repository, "listar_plataformas_activas", lambda db: plataformas_fake)
     monkeypatch.setattr(busqueda_service.busqueda_repository, "listar_conductores", lambda db: conductores_fake)
     monkeypatch.setattr(busqueda_service.busqueda_repository, "listar_vehiculos", lambda db: vehiculos_fake)
@@ -183,7 +187,7 @@ def test_tarifas_trayecto_corto_backend_realistas(monkeypatch):
         return of
 
     monkeypatch.setattr(busqueda_service.busqueda_repository, "crear_oferta", fake_crear_oferta)
-    monkeypatch.setattr(busqueda_service.busqueda_repository, "actualizar_estado_busqueda", lambda db, b, est: b)
+    monkeypatch.setattr(busqueda_service.busqueda_repository, "actualizar_estado_busqueda", lambda db, b, est, commit=True: b)
 
     res = busqueda_service.ejecutar_busqueda_unificada(None, BusquedaCrear(origen="Pie de la Popa", destino="Manga", id_usuario=1))
     precios = [float(o.precio_estimado) for o in res.ofertas]
@@ -211,7 +215,7 @@ def test_limpiar_viajes_solicitados_huerfanos():
         def refresh(self, obj):
             self.refreshes.append(obj.id_viaje)
 
-    ahora = datetime.now()
+    ahora = datetime.now(timezone.utc).replace(tzinfo=None)
     v_huerfano = Viaje(
         id_viaje=10,
         id_oferta=1,
@@ -406,19 +410,29 @@ def test_autenticar_con_google_nuevo_existente_y_errores(monkeypatch):
         lambda db, correo: almacen.get(correo),
     )
 
-    def fake_crear_usuario(db, datos, contrasena_hash):
+    def fake_crear_usuario(
+        db,
+        *,
+        nombre,
+        correo,
+        contrasena_hash,
+        id_rol,
+        telefono=None,
+        fecha_nacimiento=None,
+        commit=True,
+    ):
         u = Usuario(
             id_usuario=siguiente_id["n"],
-            nombre=datos.nombre,
-            correo=datos.correo,
+            nombre=nombre,
+            correo=correo,
             contrasena=contrasena_hash,
-            telefono=datos.telefono,
-            fecha_nacimiento=datos.fecha_nacimiento,
+            telefono=telefono,
+            fecha_nacimiento=fecha_nacimiento,
             estado=EstadoUsuario.ACTIVO.value,
-            id_rol=datos.id_rol,
+            id_rol=id_rol,
         )
         siguiente_id["n"] += 1
-        almacen[datos.correo] = u
+        almacen[correo] = u
         return u
 
     monkeypatch.setattr(usuario_repository, "crear_usuario", fake_crear_usuario)
