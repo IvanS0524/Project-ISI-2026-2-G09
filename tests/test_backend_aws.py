@@ -26,7 +26,13 @@ from backend.services.busqueda_service import (
     encontrar_barrio_mas_cercano,
     obtener_distancia_trayecto_cartagena,
 )
-from backend.services import email_service, lugar_ia_service, usuario_service, viaje_service
+from backend.services import (
+    busqueda_service,
+    email_service,
+    lugar_ia_service,
+    usuario_service,
+    viaje_service,
+)
 from backend.services.s3_service import descargar_barrios_desde_s3
 
 
@@ -34,10 +40,15 @@ from backend.services.s3_service import descargar_barrios_desde_s3
 # 1. PRUEBAS UNITARIAS (Algoritmos, Catálogo de Barrios y Reglas)
 # =====================================================================
 
-def test_catalogo_212_barrios_cartagena():
-    """Verifica que el catálogo cargue exactamente los 212 barrios oficiales (desde S3 o fallback local)."""
-    barrios = cargar_barrios_cartagena()
-    assert len(barrios) == 212
+def test_catalogo_212_barrios_cartagena(monkeypatch):
+    """Verifica que el catálogo cargue exactamente los 212 barrios oficiales usando el respaldo local."""
+    monkeypatch.setattr(busqueda_service, "descargar_barrios_desde_s3", lambda: None)
+    cargar_barrios_cartagena.cache_clear()
+    try:
+        barrios = cargar_barrios_cartagena()
+        assert len(barrios) == 212
+    finally:
+        cargar_barrios_cartagena.cache_clear()
 
 
 def test_busqueda_binaria_barrio_existente():
@@ -242,7 +253,7 @@ def test_limpiar_viajes_solicitados_huerfanos():
         db, [v_huerfano, v_reciente, v_completado]
     )
 
-    assert len(resultado) == 1 or len(resultado) == 3
+    assert len(resultado) == 3
     assert v_huerfano.estado == EstadoViaje.CANCELADO.value
     assert v_huerfano.precio_final == Decimal("0.00")
     assert v_huerfano.fecha_hora_fin is not None

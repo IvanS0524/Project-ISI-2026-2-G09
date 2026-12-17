@@ -1,15 +1,16 @@
 name: CD - Deploy Backend to AWS EC2
 
 on:
-  push:
-    branches: [ main ]
-    paths:
-      - 'backend/**'
+  workflow_run:
+    workflows: ["CI - Tests & Docker Build"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 jobs:
   deploy-ec2:
     name: Update Docker Container on EC2
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
 
     steps:
@@ -20,12 +21,52 @@ jobs:
           username: ec2-user
           key: ${{ secrets.EC2_SSH_KEY }}
           script: |
-            set -e
-            cd ~/ISI-2026-2-G09
+            set -euo pipefail
+            if [ -d "$HOME/ISI-2026-2-G09" ]; then
+              cd "$HOME/ISI-2026-2-G09"
+            elif [ -d "$HOME/Project-ISI-2026-2-G09" ]; then
+              cd "$HOME/Project-ISI-2026-2-G09"
+            else
+              echo "ERROR: No se encontró el repositorio en ~/ISI-2026-2-G09 ni en ~/Project-ISI-2026-2-G09"
+              exit 1
+            fi
+
             git fetch origin main
             git checkout main
             git pull origin main
+
+            if [ ! -f backend/.env ]; then
+              echo "ERROR: Falta backend/.env en $(pwd)/backend/.env"
+              exit 1
+            fi
+
+            # Construir la nueva imagen antes de detener producción
+            sudo docker build -f backend/Dockerfile -t unixdriver-backend:new .
+            sudo docker tag unixdriver-backend:new unixdriver-backend:latest
+
             sudo docker rm -f unixdriver-api || true
-            sudo docker build -f backend/Dockerfile -t unixdriver-backend .
-            sudo docker run -d --name unixdriver-api --restart always -p 8000:8000 --env-file backend/.env unixdriver-backend
-            sudo docker ps
+            sudo docker run -d \
+              --name unixdriver-api \
+              --restart always \
+              -p 8000:8000 \
+              --env-file backend/.env \
+              unixdriver-backend:latest
+
+            # Verificación post-despliegue contra /health
+            ok=0
+            for i in $(seq 1 15); do
+              if curl -fsS http://localhost:8000/health; then
+                ok=1
+                break
+              fi
+              sleep 2
+            done
+
+            if [ "$ok" -ne 1 ]; then
+              echo "ERROR: unixdriver-api no respondió /health tras el despliegue"
+              sudo docker logs --tail 50 unixdriver-api || true
+              exit 1
+            fi
+
+            sudo docker image prune -f
+            sudo docker ps --filter "name=unixdriver-api"
