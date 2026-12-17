@@ -27,14 +27,15 @@ INSERT INTO rol (nombre) VALUES
 
 -- -----------------------------------------------------------------------------
 -- 2. Tabla: usuario (IDs generados: 1 al 5)
--- Nota: 'contrasena' simula un hash bcrypt para pruebas de autenticación.
+-- Nota: 'contrasena' usa hashes bcrypt reales para desarrollo:
+--       Pasajeros (IDs 1-3): 'Pasajero123*' | Administradores (IDs 4-5): 'Admin123*'
 -- -----------------------------------------------------------------------------
 INSERT INTO usuario (nombre, correo, contrasena, telefono, fecha_nacimiento, estado, id_rol) VALUES
-('Carlos Mendoza', 'carlos.mendoza@unicartagena.edu.co', '$2b$12$KIX/SimulatedHashPasajero1234567890', '3001234567', '2003-05-14', 'ACTIVO', 1),
-('Valeria Gómez', 'valeria.gomez@unicartagena.edu.co', '$2b$12$KIX/SimulatedHashValeria12345678901', '3017654321', '2002-11-20', 'ACTIVO', 1),
-('Andrés Barrios', 'andres.barrios@gmail.com', '$2b$12$KIX/SimulatedHashAndres123456789012', '3159876543', '1999-08-03', 'ACTIVO', 1),
-('Laura Martínez (Admin)', 'admin.laura@unixdriver.co', '$2b$12$KIX/SimulatedHashAdminLaura12345678', '3105554433', '1995-02-10', 'ACTIVO', 2),
-('Jorge Herrera (Admin)', 'admin.jorge@unixdriver.co', '$2b$12$KIX/SimulatedHashAdminJorge12345678', '3209998877', '1993-07-25', 'ACTIVO', 2);
+('Carlos Mendoza', 'carlos.mendoza@unicartagena.edu.co', '$2b$12$DP3vbPo8HspMrHgdVvzyLOv5/oWLy1O6nWchXYOzdjIxN6Tp6dO2m', '3001234567', '2003-05-14', 'ACTIVO', 1),
+('Valeria Gómez', 'valeria.gomez@unicartagena.edu.co', '$2b$12$rMooGgi3L/JM/K4lUvnU5.fvLzCkxWSTy4wlCWY9zU4JZ3bz2jQFu', '3017654321', '2002-11-20', 'ACTIVO', 1),
+('Andrés Barrios', 'andres.barrios@gmail.com', '$2b$12$tM7cHEtv95eKWZ9vSUe5Oe.ZsZ4IOW1sf1EYJQGl7zwDXW037H.Di', '3159876543', '1999-08-03', 'ACTIVO', 1),
+('Laura Martínez (Admin)', 'admin.laura@unixdriver.co', '$2b$12$RtjJ9wXn9TaSehdnKKhwT.rVswe91meSlTuBm7pXWMOryAwCuheAK', '3105554433', '1995-02-10', 'ACTIVO', 2),
+('Jorge Herrera (Admin)', 'admin.jorge@unixdriver.co', '$2b$12$CuRhgGnwu5kcPOmBpoeds.7.BcG6zyeT.Y8epSYNIiqTWT1udnOKa', '3209998877', '1993-07-25', 'ACTIVO', 2);
 
 -- -----------------------------------------------------------------------------
 -- 3. Tabla: plataforma (IDs generados: 1 = Uber, 2 = DiDi, 3 = inDrive)
