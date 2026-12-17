@@ -28,7 +28,7 @@ frontend/
 Edite la constante `APK_DOWNLOAD_URL` al inicio de [`assets/js/app.js`](assets/js/app.js) (y opcionalmente el `href` de respaldo en [`index.html`](index.html)):
 
 ```javascript
-var APK_DOWNLOAD_URL = 'https://github.com/ISI-CORP/ISI-2026-2-G09/releases/latest/download/app-debug.apk';
+var APK_DOWNLOAD_URL = 'https://github.com/IvanS0524/Project-ISI-2026-2-G09/releases/latest/download/UniX-Driver.apk';
 ```
 
 Tanto los botones de descarga como el código QR SVG se actualizan automáticamente a partir de esa URL.

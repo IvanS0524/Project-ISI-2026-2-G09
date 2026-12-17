@@ -1,6 +1,6 @@
 {
   "name": "unix-driver-cartagena",
-  "version": "7.2.0",
+  "version": "1.0.0",
   "private": true,
   "description": "UniX Driver · Cartagena — aplicación Android (Capacitor 7 + HTML/CSS/JS)",
   "scripts": {
