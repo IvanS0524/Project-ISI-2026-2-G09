@@ -1,3 +1,7 @@
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -10,6 +14,29 @@ from backend.routes import (
     viaje_routes,
 )
 
+load_dotenv(Path(__file__).resolve().parent / ".env")
+
+DEFAULT_CORS_ORIGINS: list[str] = [
+    "http://localhost",
+    "https://localhost",
+    "capacitor://localhost",
+    "http://localhost:5500",
+    "http://127.0.0.1:5500",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://ivans0524.github.io",
+]
+
+
+def obtener_cors_origins() -> list[str]:
+    """Obtiene la lista explícita de orígenes CORS permitidos (nunca '*')."""
+    crudo = (os.getenv("CORS_ORIGINS") or "").strip()
+    if not crudo:
+        return list(DEFAULT_CORS_ORIGINS)
+    origenes = [o.strip() for o in crudo.split(",") if o.strip() and o.strip() != "*"]
+    return origenes if origenes else list(DEFAULT_CORS_ORIGINS)
+
+
 app = FastAPI(
     title="UnixDriver API",
     description=(
@@ -19,13 +46,13 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# Permitir peticiones desde el cliente móvil Android (Kotlin) y cliente web de escritorio
+# Permitir peticiones únicamente desde orígenes explícitos (web y Capacitor)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=obtener_cors_origins(),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 
 # Registro de routers por módulo de dominio

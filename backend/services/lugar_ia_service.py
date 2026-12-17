@@ -3,6 +3,7 @@ import logging
 import math
 import os
 import re
+import threading
 import unicodedata
 from collections import OrderedDict
 from pathlib import Path
@@ -33,9 +34,10 @@ NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search"
 NOMINATIM_USER_AGENT = "UniXDriver-Cartagena/1.0"
 HTTP_TIMEOUT_SEC = 5
 
-# Caché LRU en memoria para consultas normalizadas
+# Caché LRU en memoria para consultas normalizadas (protegida con Lock)
 _MAX_CACHE_SIZE = 256
 _CACHE_LUGARES: "OrderedDict[tuple[str, int], list[dict[str, Any]]]" = OrderedDict()
+_CACHE_LOCK = threading.Lock()
 
 
 def _normalizar_consulta(texto: str) -> str:
@@ -59,16 +61,18 @@ def _en_caja_cartagena(lat: float, lon: float) -> bool:
 
 def limpiar_cache_lugares() -> None:
     """Limpia la caché en memoria de lugares resueltos (útil para pruebas)."""
-    _CACHE_LUGARES.clear()
+    with _CACHE_LOCK:
+        _CACHE_LUGARES.clear()
 
 
 def _guardar_en_cache(
     clave: tuple[str, int], resultados: list[dict[str, Any]]
 ) -> None:
-    _CACHE_LUGARES[clave] = [dict(r) for r in resultados]
-    _CACHE_LUGARES.move_to_end(clave)
-    while len(_CACHE_LUGARES) > _MAX_CACHE_SIZE:
-        _CACHE_LUGARES.popitem(last=False)
+    with _CACHE_LOCK:
+        _CACHE_LUGARES[clave] = [dict(r) for r in resultados]
+        _CACHE_LUGARES.move_to_end(clave)
+        while len(_CACHE_LUGARES) > _MAX_CACHE_SIZE:
+            _CACHE_LUGARES.popitem(last=False)
 
 
 def _extraer_json_texto(texto: str) -> Optional[dict[str, Any]]:
@@ -102,11 +106,6 @@ def _interpretar_con_gemini(consulta: str) -> Optional[dict[str, str]]:
         return None
 
     modelo = (os.getenv("GEMINI_MODEL") or "gemini-flash-lite-latest").strip()
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{quote(modelo, safe='')}:generateContent?key={quote(api_key, safe='')}"
-    )
-
     prompt = (
         "Eres un asistente experto en geografía urbana de Cartagena de Indias, Colombia. "
         "Interpreta el siguiente texto buscado por un pasajero (corrige errores ortográficos y reconoce "
@@ -128,10 +127,17 @@ def _interpretar_con_gemini(consulta: str) -> Optional[dict[str, str]]:
         },
     }
 
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{quote(modelo, safe='')}:generateContent"
+    )
     req = Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
         method="POST",
     )
 
@@ -325,9 +331,10 @@ def resolver_lugar_cartagena(
 
     limite_seguro = max(1, min(int(limite or 3), 5))
     clave_cache = (_normalizar_consulta(texto), limite_seguro)
-    if clave_cache in _CACHE_LUGARES:
-        _CACHE_LUGARES.move_to_end(clave_cache)
-        return [dict(r) for r in _CACHE_LUGARES[clave_cache]]
+    with _CACHE_LOCK:
+        if clave_cache in _CACHE_LUGARES:
+            _CACHE_LUGARES.move_to_end(clave_cache)
+            return [dict(r) for r in _CACHE_LUGARES[clave_cache]]
 
     try:
         # Paso A: Interpretación con Gemini (opcional)
